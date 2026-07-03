@@ -49,7 +49,7 @@ class OverlapCollector:
         self._sessions = []  # type: List[OverlapCollectorSession]
 
         # The active session, if any
-        self._session = None  # type: Optional[OverlapCollectorSession]
+        self._session: OverlapCollectorSession | None = None
 
     # session()
     #

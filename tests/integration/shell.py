@@ -16,12 +16,15 @@
 # pylint: disable=redefined-outer-name
 
 import os
+from typing import Dict, List, Tuple
 import uuid
+
 
 import pytest
 
 from buildstream import _yaml
 from buildstream._testing import cli_integration as cli  # pylint: disable=unused-import
+from buildstream._testing.runcli import CliIntegration
 from buildstream._testing._utils.site import HAVE_SANDBOX, BUILDBOX_RUN
 from buildstream.exceptions import ErrorDomain
 from buildstream import utils
@@ -46,18 +49,38 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "project")
 #    mount (tuple): A (host, target) tuple for the `--mount` option
 #    element (str): The element to build and run a shell with
 #    isolate (bool): Whether to pass --isolate to `bst shell`
-#
-def execute_shell(cli, project, command, *, config=None, mount=None, element="base.bst", isolate=False):
+#    other_elements (list(str)): Other elements to stage in the sandbox
+def execute_shell(
+    cli: CliIntegration,
+    project: str,
+    command: List[str],
+    *,
+    config: None | Dict = None,
+    mount: Tuple[str, str] | None = None,
+    element: str = "base.bst",
+    isolate: bool = False,
+    build: bool = False,
+    other_elements: List[str] | None = None,
+):
     # Ensure the element is built
     result = cli.run_project_config(project=project, project_config=config, args=["build", element])
     assert result.exit_code == 0
+    if other_elements is not None:
+        for other_element in other_elements:
+            result = cli.run_project_config(project=project, project_config=config, args=["build", other_element])
+            assert result.exit_code == 0
 
     args = ["shell"]
     if isolate:
         args += ["--isolate"]
+    if build:
+        args += ["--build"]
     if mount is not None:
         host_path, target_path = mount
         args += ["--mount", host_path, target_path]
+    if other_elements is not None:
+        for other_element in other_elements:
+            args += ["--with", other_element]
     args += [element, "--", *command]
 
     return cli.run_project_config(project=project, project_config=config, args=args)
@@ -84,6 +107,175 @@ def test_executable(cli, datafiles):
     result = execute_shell(cli, project, ["/bin/echo", "Horseys!"])
     assert result.exit_code == 0
     assert result.output == "Horseys!\n"
+
+
+# Test staging and running additional targets in the shell of the main target for debugging.
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets(cli, datafiles):
+    project = str(datafiles)
+
+    # Show we can't cat in a shell for manual/import-file.bst
+    result = execute_shell(cli, project, ["/bin/cat", "test.txt"], element="manual/import-file.bst")
+    assert (
+        result.exit_code == -1
+    ), "Shouldn't be able to read content of test.txt as manual/import-file.bst is a simple import element with no dependencies"
+
+    # Show we can now cat with base.bst in a shell for manual/import-file.bst
+    result = execute_shell(
+        cli, project, ["/bin/cat", "test.txt"], element="manual/import-file.bst", other_elements=["base.bst"]
+    )
+    assert (
+        result.exit_code == 0
+    ), "Should be able to read content of test.txt as we now stage in base.bst that provides /bin/cat"
+    assert result.output == "This is a test\n"
+
+
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_overlap(cli, datafiles):
+    project = str(datafiles)
+
+    # Show we can't shell when there are overlaps
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "test.txt"],
+        element="manual/import-file.bst",
+        other_elements=["manual/import-file-overlap.bst"],
+    )
+    assert result.exit_code == -1, "Should fail due to none whitelisted overlap"
+
+    # Show we can now use the shell when there are overlaps that have been whitelisted
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "test.txt"],
+        element="manual/import-file.bst",
+        other_elements=["manual/import-file-overlap-whitelist.bst", "base.bst"],
+    )
+    assert (
+        result.exit_code == 0
+    ), "Should be able to read content of test.txt as we now stage in base.bst that provides /bin/cat"
+    assert result.output == "This is a test\n"
+
+
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_overlap_build(cli, datafiles):
+    project = str(datafiles)
+
+    # Show we can't shell when there are overlaps
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "test.txt"],
+        element="manual/import-file.bst",
+        other_elements=["manual/import-file-overlap.bst"],
+        build=True,
+    )
+    assert result.exit_code == -1, "Should fail due to none whitelisted overlap"
+
+    # Show we can now use the shell when there are overlaps that have been whitelisted
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "test.txt"],
+        element="manual/import-file.bst",
+        other_elements=["manual/import-file-overlap-whitelist.bst", "base.bst"],
+        build=True,
+    )
+    assert (
+        result.exit_code == 0
+    ), "Should be able to read content of test.txt as we now stage in base.bst that provides /bin/cat"
+    assert result.output == "This is a test\n"
+
+
+# Test that a --with element that is also a transitive runtime dependency of the
+# primary element is still staged (and usable) without being staged twice.
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_transitive_dependency(cli, datafiles):
+    project = str(datafiles)
+
+    # compose/test-integration.bst is a stack whose only runtime dependency is
+    # base.bst, so base.bst is already in the primary element's runtime closure.
+    # Requesting it again with --with must not fail or double-stage it, and its
+    # files (/bin/cat) must still be available.
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "/tests/test"],
+        element="compose/test-integration.bst",
+        other_elements=["base.bst"],
+    )
+    assert result.exit_code == 0, "cat should be available even though base.bst is already a runtime dependency"
+    assert result.output == "This is a test\n"
+
+
+# Test that two --with elements which share a runtime dependency (base.bst) are staged correctly
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_shared_dependency(cli, datafiles):
+    project = str(datafiles)
+
+    # compose/test.bst and compose/test-integration.bst both depend on base.bst.
+    # base.bst is a build dependency for both, so it is *not* part of either one's
+    # runtime closure -- this exercises the shared-dependency de-duplication between
+    # the two --with elements rather than against the primary closure.
+    #
+    # base.bst provides /bin/cat (via its transitive dep base-alpine.bst). Use it to
+    # read the test file staged by compose/test.bst.
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "/tests/test"],
+        element="manual/import-file.bst",
+        other_elements=["compose/test.bst", "compose/test-integration.bst"],
+    )
+    assert result.exit_code == 0, "shell with two --with elements sharing base.bst should succeed"
+    assert "This is a test\n" in result.output
+
+
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_primary_element(cli, datafiles):
+    project = str(datafiles)
+
+    # compose/test-integration.bst is a stack with base.bst as its only runtime dep.
+    # Requesting it again with --with must be a no-op (no double-staging, no errors),
+    # and its files (/bin/cat) must still be available.
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "/tests/test"],
+        element="compose/test-integration.bst",
+        other_elements=["compose/test-integration.bst"],
+    )
+    assert result.exit_code == 0, "shelling with the primary element as a --with target should succeed"
+    assert result.output == "This is a test\n"
+
+
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_nested_dependency(cli, datafiles):
+    project = str(datafiles)
+
+    # compose/test-integration.bst is a stack with base.bst as its only runtime dep.
+    # base.bst is a stack with base-alpine.bst as its only (build) dep.
+    #
+    # Requesting both compose/test-integration.bst and base.bst with --with means
+    # base.bst is a transitive runtime dep of the first --with element AND a direct
+    # --with target.
+    result = execute_shell(
+        cli,
+        project,
+        ["/bin/cat", "/tests/test"],
+        element="manual/import-file.bst",
+        other_elements=["compose/test-integration.bst", "base.bst"],
+    )
+    assert result.exit_code == 0, "nested --with dependency should not be double-staged"
+    assert result.output == "This is a test\n"
 
 
 # Test shell environment variable explicit assignments
