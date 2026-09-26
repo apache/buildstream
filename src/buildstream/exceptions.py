@@ -160,3 +160,6 @@ class LoadErrorReason(Enum):
     """
     Thee source provenance attribute specified was not defined in the project config
     """
+
+    READ_FAILED = 30
+    """Failed to read a yaml file due to an OS error"""
