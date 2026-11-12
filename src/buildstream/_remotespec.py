@@ -256,8 +256,8 @@ class RemoteSpec:
     # Args:
     #    spec_node: The configuration node describing the spec.
     #    basedir: The base directory from which to find certificates.
-    #    remote_execution: Whether this spec is used for remote execution (some keys are invalid)
-    #    action_cache: Whether this spec is used for remote execution action cache
+    #    remote_type: The type of the remote. If not set, it is read from spec_node.
+    #    push: Whether the remote is used for push. If not set, it is read from spec_node.
     #
     # Returns:
     #    The described RemoteSpec instance.
@@ -271,22 +271,20 @@ class RemoteSpec:
         spec_node: MappingNode,
         basedir: Optional[str] = None,
         *,
-        remote_execution: bool = False,
-        action_cache: bool = False,
+        remote_type: Optional[str] = None,
+        push: Optional[bool] = None,
     ) -> "RemoteSpec":
         server_cert: Optional[str] = None
         client_key: Optional[str] = None
         client_cert: Optional[str] = None
         access_token: Optional[str] = None
         access_token_reload_interval: Optional[int] = None
-        push: bool = False
-        remote_type: str = RemoteType.ENDPOINT
 
         valid_keys: List[str] = ["url", "protocol", "instance-name", "auth", "connection-config"]
-        if not remote_execution:
+        if remote_type is None:
             remote_type = cast(str, spec_node.get_enum("type", RemoteType, default=RemoteType.ALL))
             valid_keys += ["type"]
-        if not remote_execution or action_cache:
+        if push is None:
             push = spec_node.get_bool("push", default=False)
             valid_keys += ["push"]
 
@@ -582,20 +580,25 @@ class RemoteExecutionSpec:
 
         exec_spec: Optional[RemoteSpec]
         if exec_node:
-            exec_spec = RemoteSpec.new_from_node(exec_node, basedir, remote_execution=True)
+            exec_spec = RemoteSpec.new_from_node(exec_node, basedir, remote_type=RemoteType.ENDPOINT, push=True)
         else:
             exec_spec = None
 
-        storage_spec: Optional[RemoteSpec]
-        if storage_node:
-            storage_spec = RemoteSpec.new_from_node(storage_node, basedir, remote_execution=True)
-        else:
-            storage_spec = None
-
         action_spec: Optional[RemoteSpec]
         if action_node:
-            action_spec = RemoteSpec.new_from_node(action_node, basedir, remote_execution=True, action_cache=True)
+            action_spec = RemoteSpec.new_from_node(action_node, basedir, remote_type=RemoteType.ENDPOINT)
         else:
             action_spec = None
+
+        storage_spec: Optional[RemoteSpec]
+        if storage_node:
+            storage_spec = RemoteSpec.new_from_node(
+                storage_node,
+                basedir,
+                remote_type=RemoteType.STORAGE,
+                push=bool(exec_spec or (action_spec and action_spec.push)),
+            )
+        else:
+            storage_spec = None
 
         return cls(exec_spec, storage_spec, action_spec)
