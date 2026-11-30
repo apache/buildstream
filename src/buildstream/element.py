@@ -175,7 +175,7 @@ class _StagingDedup:
     element name (via :meth:`Element._get_full_name`) rather than by UID.
     """
 
-    def __init__(self, pre_staged: List["Element"] = []):
+    def __init__(self, pre_staged: Iterator[Element]):
         self._staged_names: set[str] = set()
         self._integrated_names: set[str] = set()
         for element in pre_staged:
@@ -1513,8 +1513,9 @@ class Element(Plugin):
 
                 if other_elements:
                     dedup = _StagingDedup(self._dependencies(scope))
-                    with self.__collect_overlaps(sandbox), self.timed_activity(
-                        "Staging additional elements", silent_nested=True
+                    with (
+                        self.__collect_overlaps(sandbox),
+                        self.timed_activity("Staging additional elements", silent_nested=True),
                     ):
                         self._stage_additional_elements(sandbox, other_elements, dedup=dedup)
                     with self.timed_activity("Integrating sandbox"), sandbox.batch():
@@ -2206,7 +2207,9 @@ class Element(Plugin):
                         reason="relative-mount-path",
                     )
 
-        with self._prepare_sandbox(scope, shell=True, usebuildtree=usebuildtree, other_elements=other_elements) as sandbox:
+        with self._prepare_sandbox(
+            scope, shell=True, usebuildtree=usebuildtree, other_elements=other_elements
+        ) as sandbox:
             environment = sandbox._get_configured_environment() or self.get_environment()
             environment = copy.copy(environment)
             flags = _SandboxFlags.INTERACTIVE | _SandboxFlags.ROOT_READ_ONLY

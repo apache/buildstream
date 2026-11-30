@@ -59,7 +59,7 @@ def execute_shell(
     mount: Tuple[str, str] | None = None,
     element: str = "base.bst",
     isolate: bool = False,
-    other_elements: List[str] | None = None
+    other_elements: List[str] | None = None,
 ):
     # Ensure the element is built
     result = cli.run_project_config(project=project, project_config=config, args=["build", element])
