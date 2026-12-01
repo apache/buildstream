@@ -127,6 +127,27 @@ def test_with_other_targets(cli, datafiles):
     ), "Should be able to read content of test.txt as we now stage in base.bst that provides /bin/cat"
     assert result.output == "This is a test\n"
 
+    
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
+def test_with_other_targets_overlap(cli, datafiles):
+    project = str(datafiles)
+
+    # Show we can't shell when there are overlaps
+    result = execute_shell(cli, project, ["/bin/cat", "test.txt"], element="manual/import-file.bst", other_elements=["manual/import-file-overlap.bst"])
+    assert (
+        result.exit_code == -1
+    ), "Should fail due to none whitelisted overlap"
+
+    # Show we can now use the shell when there are overlaps that have been whitelisted
+    result = execute_shell(
+        cli, project, ["/bin/cat", "test.txt"], element="manual/import-file.bst", other_elements=["manual/import-file-overlap-whitelist.bst", "base.bst"]
+    )
+    assert (
+        result.exit_code == 0
+    ), "Should be able to read content of test.txt as we now stage in base.bst that provides /bin/cat"
+    assert result.output == "This is a test\n"
+
 
 # Test that a --with element that is also a transitive runtime dependency of the
 # primary element is still staged (and usable) without being staged twice.
