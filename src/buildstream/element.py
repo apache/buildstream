@@ -1490,19 +1490,6 @@ class Element(Plugin):
                     # stage the other elements
                     # _dependencies does it's own deduping, so start with that for other_elements processing
                     dedup = _StagingDedup(self._dependencies(scope))
-                    if other_elements:
-                        with self.timed_activity("Staging additional elements", silent_nested=True):
-                            collector = self._overlap_collectors.get(sandbox)
-                            assert collector is not None, (
-                                "Attempted to stage additional elements without an overlap collector"
-                            )
-                            with collector.session(OverlapAction.WARNING, None):
-                                for other in other_elements:
-                                    for dep in other._dependencies(_Scope.RUN):
-                                        if dedup.is_staged(dep):
-                                            continue
-                                        dedup.mark_staged(dep)
-                                        dep._stage_artifact(sandbox, owner=self)
                     # Note: stage() stages the artifacts and then runs the integrate on them.
                     # So stage the other_elements first,
                     # and run the integration of other_elements afterwards.
@@ -1510,6 +1497,19 @@ class Element(Plugin):
                     # It would be nice if we could do check this earlier..
                     self.stage(sandbox)
 
+                    if other_elements:
+                        with self.timed_activity("Staging additional elements", silent_nested=True):
+                            collector = self._overlap_collectors.get(sandbox)
+                            assert collector is not None, (
+                                "Attempted to stage additional elements without an overlap collector"
+                            )
+                            with collector.session(OverlapAction.WARNING, None,load_stash=True):
+                                for other in other_elements:
+                                    for dep in other._dependencies(_Scope.RUN):
+                                        if dedup.is_staged(dep):
+                                            continue
+                                        dedup.mark_staged(dep)
+                                        dep._stage_artifact(sandbox, owner=self)
                     # integrate the other elements
                     if other_elements:
                         with self.timed_activity("Integrating additional elements into sandbox"), sandbox.batch():

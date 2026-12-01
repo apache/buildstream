@@ -50,7 +50,7 @@ class OverlapCollector:
 
         # The active session, if any
         self._session = None  # type: Optional[OverlapCollectorSession]
-
+        self._stashed_session = None
     # session()
     #
     # Create a session for collecting overlaps, calls to OverlapCollector.collect_stage_result()
@@ -66,13 +66,16 @@ class OverlapCollector:
     #    location (str): The Sandbox relative location this session was created for
     #
     @contextmanager
-    def session(self, action: OverlapAction, location: Optional[str]):
+    def session(self, action: OverlapAction, location: Optional[str],load_stash=False):
         assert self._session is None, "Stage session already started"
 
         if location is None:
             location = "/"
-
-        self._session = OverlapCollectorSession(self._element, action, location)
+        if load_stash and self._stashed_session:
+            self._session = self._stashed_session
+            self._stashed_session = None
+        else:
+            self._session = OverlapCollectorSession(self._element, action, location)
 
         # Run code body where staging results can be collected.
         yield
@@ -82,6 +85,8 @@ class OverlapCollector:
 
         # Store the newly ended session and end the session
         self._sessions.append(self._session)
+        if location == "/":
+            self._stashed_session = self._session
         self._session = None
 
     # collect_stage_result()
