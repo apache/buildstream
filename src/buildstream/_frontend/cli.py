@@ -11,6 +11,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+from sqlite3 import SQLITE_ERROR_RETRY
 import os
 import re
 import sys
@@ -790,10 +791,12 @@ def shell(
     """
 
     # Buildtree can only be used with build shells
-    if cli_buildtree:
-        build_ = True
+    if cli_buildtree and other_targets:
+        raise AppError("Can't use `--buildtree` in conjunction with `--with` argument", detail="Can't use `--buildtree` in conjunction with `--with` argument, as the buildtree is loaded from cache. If you want to stage additional targets with `--with` use `--build` instead to prepare a fresh buid environment.") 
 
-    scope = _Scope.BUILD if build_ else _Scope.RUN
+    scope = _Scope.RUN
+    if cli_buildtree or build_:
+        scope = _Scope.BUILDN
 
     with app.initialized():
         if not target:
