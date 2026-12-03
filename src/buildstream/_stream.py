@@ -982,6 +982,8 @@ class Stream:
         for obj in target_objects:
             for key_strength in [_KeyStrength.STRONG, _KeyStrength.WEAK]:
                 key = obj._get_cache_key(strength=key_strength)
+                if key is None:
+                    continue
                 remove_refs.add(obj.get_artifact_name(key=key))
 
         ref_removed = False

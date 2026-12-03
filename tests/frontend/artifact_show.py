@@ -20,6 +20,8 @@ import pytest
 
 from buildstream.exceptions import ErrorDomain
 from buildstream._testing import cli  # pylint: disable=unused-import
+from buildstream._artifactcache import ArtifactCache
+from buildstream.element import Element
 from tests.testutils import create_artifact_share
 from . import configure_project
 
@@ -268,3 +270,25 @@ def test_artifact_show_ignore_project_remotes(cli, tmpdir, datafiles):
         result = cli.run(project=project, args=["artifact", "show", "--ignore-project-artifact-remotes", element])
         result.assert_success()
         assert "not cached {}".format(element) in result.output
+
+
+def test_artifact_show_remote_query_with_missing_cache_key(monkeypatch):
+    class ElementWithMissingCacheKey:
+        project_name = "test"
+        normal_name = "target.bst"
+
+        @staticmethod
+        def _get_project():
+            return type("Project", (), {"name": "test"})()
+
+        @staticmethod
+        def _get_cache_key():
+            return None
+
+        get_artifact_name = Element.get_artifact_name
+
+    cache = object.__new__(ArtifactCache)
+    monkeypatch.setattr(cache, "get_remotes", lambda _project_name, _push: ([object()], None))
+    monkeypatch.setattr(cache, "_query_remote", lambda _ref, _remote: False)
+
+    assert cache.check_remotes_for_element(ElementWithMissingCacheKey()) is False
