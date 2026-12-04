@@ -1045,7 +1045,6 @@ class Element(Plugin):
 
         return result
 
-
     # _new_from_load_element():
     #
     # Recursively instantiate a new Element instance, its sources
@@ -1461,26 +1460,13 @@ class Element(Plugin):
             if usebuildtree:
                 # Configure the sandbox from artifact metadata
                 assert self.__artifact, "Can't use buildtree with no artifact"
+                assert not other_elements, "Can't use buildtree with other elements"
                 self.__artifact.configure_sandbox(sandbox)
 
                 # Use the cached buildroot directly
                 buildrootvdir = self.__artifact.get_buildroot()
                 sandbox_vroot = sandbox.get_virtual_directory()
                 sandbox_vroot._import_files_internal(buildrootvdir, collect_result=False)
-
-                if other_elements:
-                    dedup = _StagingDedup(self._dependencies(scope))
-                    with self.__collect_overlaps(sandbox), self.timed_activity(
-                        "Staging additional elements", silent_nested=True
-                    ):
-                        self._stage_additional_elements(sandbox, other_elements, dedup=dedup)
-                    with self.timed_activity("Integrating sandbox"), sandbox.batch():
-                        # Note we are not re-running integration commands that were previously run for the cached buildtree
-                        # So funky behaviour may occur.
-                        for other in other_elements:
-                            if not dedup.is_integrated(other):
-                                other.integrate(sandbox)
-                                dedup.mark_integrated(other)
 
             elif shell and scope == _Scope.BUILD:
                 self.__configure_sandbox(sandbox)
@@ -1500,10 +1486,10 @@ class Element(Plugin):
                     if other_elements:
                         with self.timed_activity("Staging additional elements", silent_nested=True):
                             collector = self._overlap_collectors.get(sandbox)
-                            assert collector is not None, (
-                                "Attempted to stage additional elements without an overlap collector"
-                            )
-                            with collector.session(OverlapAction.WARNING, None,load_stash=True):
+                            assert (
+                                collector is not None
+                            ), "Attempted to stage additional elements without an overlap collector"
+                            with collector.session(OverlapAction.WARNING, None, load_stash=True):
                                 for other in other_elements:
                                     for dep in other._dependencies(_Scope.RUN):
                                         if dedup.is_staged(dep):
@@ -1529,12 +1515,10 @@ class Element(Plugin):
                 dedup = _StagingDedup(self._dependencies(scope))
                 with self.__collect_overlaps(sandbox), self.timed_activity("Staging dependencies", silent_nested=True):
                     collector = self._overlap_collectors.get(sandbox)
-                    assert collector is not None, (
-                        "Attempted to stage additional elements without an overlap collector"
-                    )
+                    assert collector is not None, "Attempted to stage additional elements without an overlap collector"
                     with collector.session(OverlapAction.WARNING, None):
                         for dep in self._dependencies(scope):
-                            dep._stage_artifact(sandbox,owner=self)
+                            dep._stage_artifact(sandbox, owner=self)
                         if other_elements:
                             for other in other_elements:
                                 for dep in other._dependencies(_Scope.RUN):
@@ -2179,7 +2163,9 @@ class Element(Plugin):
                         reason="relative-mount-path",
                     )
 
-        with self._prepare_sandbox(scope, shell=True, usebuildtree=usebuildtree, other_elements=other_elements) as sandbox:
+        with self._prepare_sandbox(
+            scope, shell=True, usebuildtree=usebuildtree, other_elements=other_elements
+        ) as sandbox:
             environment = sandbox._get_configured_environment() or self.get_environment()
             environment = copy.copy(environment)
             flags = _SandboxFlags.INTERACTIVE | _SandboxFlags.ROOT_READ_ONLY
