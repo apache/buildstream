@@ -1476,13 +1476,6 @@ class Element(Plugin):
                     # stage the other elements
                     # _dependencies does it's own deduping, so start with that for other_elements processing
                     dedup = _StagingDedup(self._dependencies(scope))
-                    # Note: stage() stages the artifacts and then runs the integrate on them.
-                    # So stage the other_elements first,
-                    # and run the integration of other_elements afterwards.
-                    # Note: Stage may fail at this point, if it's not implemented or supported by the element plugin (e.g. junction)
-                    # It would be nice if we could do check this earlier..
-                    self.stage(sandbox)
-
                     if other_elements:
                         with self.timed_activity("Staging additional elements", silent_nested=True):
                             collector = self._overlap_collectors.get(sandbox)
@@ -1496,6 +1489,13 @@ class Element(Plugin):
                                             continue
                                         dedup.mark_staged(dep)
                                         dep._stage_artifact(sandbox, owner=self)
+                    # Note: stage() stages the artifacts and then runs the integrate on them.
+                    # So stage the other_elements first,
+                    # and run the integration of other_elements afterwards.
+                    # Note: Stage may fail at this point, if it's not implemented or supported by the element plugin (e.g. junction)
+                    # It would be nice if we could do check this earlier..
+                    self.stage(sandbox)
+
                     # integrate the other elements
                     if other_elements:
                         with self.timed_activity("Integrating additional elements into sandbox"), sandbox.batch():
