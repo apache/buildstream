@@ -1482,7 +1482,7 @@ class Element(Plugin):
                             assert (
                                 collector is not None
                             ), "Attempted to stage additional elements without an overlap collector"
-                            with collector.session(OverlapAction.WARNING, None, load_stash=True):
+                            with collector.session(OverlapAction.WARNING, None):
                                 for other in other_elements:
                                     for dep in other._dependencies(_Scope.RUN):
                                         if dedup.is_staged(dep):

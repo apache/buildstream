@@ -67,14 +67,16 @@ class OverlapCollector:
     #    location (str): The Sandbox relative location this session was created for
     #
     @contextmanager
-    def session(self, action: OverlapAction, location: Optional[str], load_stash=False):
+    def session(self, action: OverlapAction, location: Optional[str]):
         assert self._session is None, "Stage session already started"
 
         if location is None:
             location = "/"
-        if load_stash and self._stashed_session:
+        if location == "/" and self._stashed_session:
             self._session = self._stashed_session
             self._stashed_session = None
+            self._session._action = action
+            self._element = self._element
         else:
             self._session = OverlapCollectorSession(self._element, action, location)
 

@@ -1,3 +1,5 @@
+# pylint: disable=redefined-outer-name
+
 import os
 from typing import List
 
@@ -53,8 +55,8 @@ def execute_shell(
 # its runtime closure, so /bin/cat (provided by the junction's base) and the
 # tool's files are available.
 @pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
-def test_shell_with_junction_dependency(cli_integration):
-    result = execute_shell(cli_integration, ["/bin/cat", "tool.txt"], element="app.bst")
+def test_shell_with_junction_dependency(cli):
+    result = execute_shell(cli, ["/bin/cat", "tool.txt"], element="app.bst")
     assert result.exit_code == 0, "shell into app.bst should have the junction's files available"
     assert result.output == "tool file\n"
 
@@ -62,8 +64,8 @@ def test_shell_with_junction_dependency(cli_integration):
 # A shell into a standalone element (extra.bst) that has no junction dependency
 # must NOT have the junction's files available.
 @pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
-def test_shell_without_with_has_no_junction_files(cli_integration):
-    result = execute_shell(cli_integration, ["/bin/cat", "tool.txt"], element="extra.bst")
+def test_shell_without_with_has_no_junction_files(cli):
+    result = execute_shell(cli, ["/bin/cat", "tool.txt"], element="extra.bst")
     assert result.exit_code != 0, "extra.bst has no junction dependency, so /bin/cat should be unavailable"
 
 
@@ -72,9 +74,9 @@ def test_shell_without_with_has_no_junction_files(cli_integration):
 # requested with --with. This exercises staging of a --with element across a
 # junction boundary, including that element's transitive dependencies.
 @pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
-def test_shell_with_junction_element(cli_integration):
+def test_shell_with_junction_element(cli):
     result = execute_shell(
-        cli_integration,
+        cli,
         ["/bin/cat", "tool.txt"],
         element="extra.bst",
         other_elements=["junction.bst:tool.bst"],
@@ -89,9 +91,9 @@ def test_shell_with_junction_element(cli_integration):
 # element (base.bst is in app.bst's closure via tool.bst) must not be staged
 # twice, and the shell must still come up cleanly with the files available.
 @pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
-def test_shell_with_junction_element_transitive_dependency(cli_integration):
+def test_shell_with_junction_element_transitive_dependency(cli):
     result = execute_shell(
-        cli_integration,
+        cli,
         ["/bin/cat", "tool.txt"],
         element="app.bst",
         other_elements=["junction.bst:base.bst"],
@@ -104,9 +106,9 @@ def test_shell_with_junction_element_transitive_dependency(cli_integration):
 # their artifact staged at most once. A double-stage of the shared dependency
 # would surface as an overlap error.
 @pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
-def test_shell_with_junction_elements_shared_dependency(cli_integration):
+def test_shell_with_junction_elements_shared_dependency(cli):
     result = execute_shell(
-        cli_integration,
+        cli,
         ["/bin/cat", "tool.txt"],
         element="extra.bst",
         other_elements=["junction.bst:tool.bst", "junction.bst:base.bst"],
@@ -121,9 +123,9 @@ def test_shell_with_junction_elements_shared_dependency(cli_integration):
 # element's files, and the primary element's files must remain readable using a
 # command provided by the --with element.
 @pytest.mark.skipif(not HAVE_SANDBOX, reason="Only available with a functioning sandbox")
-def test_shell_with_junction_element_reads_primary_file(cli_integration):
+def test_shell_with_junction_element_reads_primary_file(cli):
     result = execute_shell(
-        cli_integration,
+        cli,
         ["/bin/cat", "extra.txt"],
         element="extra.bst",
         other_elements=["junction.bst:base.bst"],
