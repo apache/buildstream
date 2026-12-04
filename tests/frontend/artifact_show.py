@@ -268,3 +268,26 @@ def test_artifact_show_ignore_project_remotes(cli, tmpdir, datafiles):
         result = cli.run(project=project, args=["artifact", "show", "--ignore-project-artifact-remotes", element])
         result.assert_success()
         assert "not cached {}".format(element) in result.output
+
+
+@pytest.mark.datafiles(os.path.join(os.path.dirname(__file__), "project"))
+def test_artifact_show_edited_workspace_with_remote(cli, tmpdir, datafiles):
+    project = str(datafiles)
+    workspace = tmpdir / "workspace"
+    edited = "target-import.bst"
+
+    cli.run(project=project, args=["workspace", "open", "--directory", workspace, edited]).assert_success()
+    cli.run(project=project, args=["--no-strict", "build", edited]).assert_success()
+
+    with open(workspace / "foo", "a", encoding="utf-8") as source:
+        source.write("\nEdited in workspace\n")
+
+    # Without the dependency's cached artifact, the workspace's strong key is unknown.
+    cli.run(project=project, args=["--no-strict", "artifact", "delete", "import-bin.bst"]).assert_success()
+
+    with create_artifact_share(os.path.join(str(tmpdir), "remote")) as remote:
+        result = cli.run(
+            project=project, args=["--no-strict", "artifact", "show", "--artifact-remote", remote.repo, edited]
+        )
+        result.assert_success()
+        assert result.output.strip() == f"not cached {edited}"

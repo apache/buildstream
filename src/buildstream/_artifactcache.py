@@ -256,7 +256,11 @@ class ArtifactCache(AssetCache):
         if not index_remotes:
             return False
 
-        ref = element.get_artifact_name()
+        key = element._get_cache_key()
+        if key is None:
+            return False
+
+        ref = element.get_artifact_name(key=key)
         for remote in index_remotes:
             remote.init()
 
