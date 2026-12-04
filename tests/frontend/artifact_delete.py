@@ -16,14 +16,10 @@
 # pylint: disable=redefined-outer-name
 
 import os
-from unittest.mock import Mock
-
 import pytest
 
-from buildstream._stream import Stream
 from buildstream.element import _get_normal_name
 from buildstream.exceptions import ErrorDomain
-from buildstream.types import _KeyStrength
 from buildstream._testing import cli  # pylint: disable=unused-import
 from tests.testutils import create_artifact_share
 
@@ -123,65 +119,16 @@ def test_artifact_delete_element_and_artifact(cli, tmpdir, datafiles):
 
 
 @pytest.mark.datafiles(DATA_DIR)
-def test_artifact_delete_workspace_edited_multi_target(cli, tmpdir, datafiles):
+def test_artifact_delete_missing_key(cli, datafiles):
     project = str(datafiles)
-    element = "import-bin.bst"
-    other_element = "target-import.bst"
-    workspace = os.path.join(str(tmpdir), "workspace")
+    untracked = "unaliased-tar.bst"  # Its source has no ref, so it has no cache key.
+    cached = "import-bin.bst"
 
-    result = cli.run(project=project, args=["workspace", "open", "--directory", workspace, element])
-    result.assert_success()
+    cli.run(project=project, args=["build", cached]).assert_success()
+    assert cli.get_element_state(project, cached) == "cached"
 
-    result = cli.run(project=project, args=["build", "--deps", "none", element, other_element])
-    result.assert_success()
-
-    # Edit the workspace after building, then delete multiple targets.
-    with open(os.path.join(workspace, "usr", "bin", "hello"), "a", encoding="utf-8") as file:
-        file.write("\nEdited in workspace\n")
-
-    result = cli.run(project=project, args=["artifact", "delete", "--deps", "none", element, other_element])
-    result.assert_success()
-    assert cli.get_element_state(project, other_element) != "cached"
-
-
-def test_artifact_delete_workspace_missing_key_does_not_block_refs():
-    # Model the workspace-edited target having no strong key, alongside a
-    # second target. Deletion must still remove its weak ref and both refs of
-    # the second target.
-    class Target:
-        def __init__(self, name, keys):
-            self.name = name
-            self.keys = keys
-
-        def _get_cache_key(self, strength):
-            return self.keys[strength]
-
-        def get_artifact_name(self, key=None):
-            assert key is not None, "artifact name requested for a missing key"
-            return "{}/{}".format(self.name, key)
-
-    workspace_target = Target(
-        "workspace/import-bin",
-        {_KeyStrength.STRONG: None, _KeyStrength.WEAK: "workspace-weak"},
-    )
-    other_target = Target(
-        "target-import",
-        {_KeyStrength.STRONG: "target-strong", _KeyStrength.WEAK: "target-weak"},
-    )
-
-    stream = Mock()
-    stream.load_selection.return_value = [workspace_target, other_target]
-    stream._artifacts.remove = Mock()
-    stream._context.messenger.info = Mock()
-    stream._context.messenger.warn = Mock()
-
-    Stream.artifact_delete(stream, ["workspace/import-bin", "target-import"])
-
-    assert set(call.args[0] for call in stream._artifacts.remove.call_args_list) == {
-        "workspace/import-bin/workspace-weak",
-        "target-import/target-strong",
-        "target-import/target-weak",
-    }
+    cli.run(project=project, args=["artifact", "delete", untracked, cached]).assert_success()
+    assert cli.get_element_state(project, cached) != "cached"
 
 
 # Test that we receive the appropriate stderr when we try to delete an artifact

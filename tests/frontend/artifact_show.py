@@ -20,8 +20,6 @@ import pytest
 
 from buildstream.exceptions import ErrorDomain
 from buildstream._testing import cli  # pylint: disable=unused-import
-from buildstream._artifactcache import ArtifactCache
-from buildstream.element import Element
 from tests.testutils import create_artifact_share
 from . import configure_project
 
@@ -272,23 +270,24 @@ def test_artifact_show_ignore_project_remotes(cli, tmpdir, datafiles):
         assert "not cached {}".format(element) in result.output
 
 
-def test_artifact_show_remote_query_with_missing_cache_key(monkeypatch):
-    class ElementWithMissingCacheKey:
-        project_name = "test"
-        normal_name = "target.bst"
+@pytest.mark.datafiles(os.path.join(os.path.dirname(__file__), "project"))
+def test_artifact_show_edited_workspace_with_remote(cli, tmpdir, datafiles):
+    project = str(datafiles)
+    workspace = tmpdir / "workspace"
+    edited = "target-import.bst"
 
-        @staticmethod
-        def _get_project():
-            return type("Project", (), {"name": "test"})()
+    cli.run(project=project, args=["workspace", "open", "--directory", workspace, edited]).assert_success()
+    cli.run(project=project, args=["--no-strict", "build", edited]).assert_success()
 
-        @staticmethod
-        def _get_cache_key():
-            return None
+    with open(workspace / "foo", "a", encoding="utf-8") as source:
+        source.write("\nEdited in workspace\n")
 
-        get_artifact_name = Element.get_artifact_name
+    # Without the dependency's cached artifact, the workspace's strong key is unknown.
+    cli.run(project=project, args=["--no-strict", "artifact", "delete", "import-bin.bst"]).assert_success()
 
-    cache = object.__new__(ArtifactCache)
-    monkeypatch.setattr(cache, "get_remotes", lambda _project_name, _push: ([object()], None))
-    monkeypatch.setattr(cache, "_query_remote", lambda _ref, _remote: False)
-
-    assert cache.check_remotes_for_element(ElementWithMissingCacheKey()) is False
+    with create_artifact_share(os.path.join(str(tmpdir), "remote")) as remote:
+        result = cli.run(
+            project=project, args=["--no-strict", "artifact", "show", "--artifact-remote", remote.repo, edited]
+        )
+        result.assert_success()
+        assert result.output.strip() == f"not cached {edited}"
