@@ -49,7 +49,8 @@ class OverlapCollector:
         self._sessions = []  # type: List[OverlapCollectorSession]
 
         # The active session, if any
-        self._session = None  # type: Optional[OverlapCollectorSession]
+        self._session: OverlapCollectorSession | None = None
+        self._stashed_session: OverlapCollectorSession | None = None
 
     # session()
     #
@@ -71,8 +72,13 @@ class OverlapCollector:
 
         if location is None:
             location = "/"
-
-        self._session = OverlapCollectorSession(self._element, action, location)
+        if location == "/" and self._stashed_session:
+            self._session = self._stashed_session
+            self._stashed_session = None
+            self._session._action = action
+            self._element = self._element
+        else:
+            self._session = OverlapCollectorSession(self._element, action, location)
 
         # Run code body where staging results can be collected.
         yield
@@ -82,6 +88,8 @@ class OverlapCollector:
 
         # Store the newly ended session and end the session
         self._sessions.append(self._session)
+        if location == "/":
+            self._stashed_session = self._session
         self._session = None
 
     # collect_stage_result()
