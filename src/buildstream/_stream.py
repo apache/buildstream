@@ -243,6 +243,7 @@ class Stream:
     #    target: The name of the element to run the shell for
     #    scope: The scope for the shell, only BUILD or RUN are valid (_Scope)
     #    prompt: A function to return the prompt to display in the shell
+    #    other_targets (Iterable[str]): The name of other elements to stage in the shell
     #    unique_id: (str): A unique_id to use to lookup an Element instance
     #    mounts: Additional directories to mount into the sandbox
     #    isolate (bool): Whether to isolate the environment like we do in builds
@@ -262,6 +263,7 @@ class Stream:
         scope: _Scope,
         prompt: Callable[[Element], str],
         *,
+        other_targets: Iterable[str] = (),
         unique_id: Optional[str] = None,
         mounts: Optional[List[_HostMount]] = None,
         isolate: bool = False,
@@ -277,6 +279,7 @@ class Stream:
         # Load the Element via the unique_id if given
         if unique_id and target is None:
             element = Plugin._lookup(unique_id)
+            other_elements = []
         else:
             if usebuildtree:
                 selection = _PipelineSelection.NONE
@@ -284,6 +287,27 @@ class Stream:
                 selection = _PipelineSelection.BUILD
             else:
                 selection = _PipelineSelection.RUN
+
+            # Load the additional elements to stage in the sandbox, if any.
+            #
+            # Note that the additional elements are always loaded with the RUN
+            # selection (and their artifacts), regardless of the shell scope: the
+            # --with elements contribute their *runtime* closure to the sandbox, even
+            # when shelling into a build sandbox or a cached buildtree.
+            other_targets = list(other_targets)
+            other_elements = []
+            if other_targets:
+                other_elements = self.load_selection(
+                    other_targets,
+                    selection=_PipelineSelection.RUN,
+                    load_artifacts=True,
+                    connect_artifact_cache=True,
+                    connect_source_cache=True,
+                    artifact_remotes=artifact_remotes,
+                    source_remotes=source_remotes,
+                    ignore_project_artifact_remotes=ignore_project_artifact_remotes,
+                    ignore_project_source_remotes=ignore_project_source_remotes,
+                )
 
             try:
                 elements = self.load_selection(
@@ -317,6 +341,8 @@ class Stream:
             else:
                 pull_elements = elements
 
+            pull_elements += other_elements
+
             # Check whether the required elements are cached, and then
             # try to pull them if they are not already cached.
             #
@@ -326,6 +352,7 @@ class Stream:
         # We dont need dependency artifacts to shell into a cached build tree
         if not usebuildtree:
             missing_deps = [dep for dep in _pipeline.dependencies([element], scope) if not dep._cached()]
+            missing_deps += [other for other in other_elements if not other._cached()]
             if missing_deps:
                 raise StreamError(
                     "Elements need to be built or downloaded before staging a shell environment",
@@ -358,7 +385,13 @@ class Stream:
             _pipeline.assert_sources_cached(self._context, [element])
 
         return element._shell(
-            scope, mounts=mounts, isolate=isolate, prompt=prompt(element), command=command, usebuildtree=usebuildtree
+            scope,
+            mounts=mounts,
+            isolate=isolate,
+            prompt=prompt(element),
+            command=command,
+            usebuildtree=usebuildtree,
+            other_elements=other_elements,
         )
 
     # build()

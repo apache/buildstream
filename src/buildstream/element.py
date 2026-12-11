@@ -62,6 +62,9 @@ Class Reference
 ---------------
 """
 
+# For 3.7+ support, not necessary and deprecated in 3.14+
+from __future__ import annotations
+
 import os
 import re
 import shlex
@@ -74,6 +77,7 @@ from itertools import chain
 import string
 from threading import Lock
 from typing import cast, TYPE_CHECKING, Dict, Iterator, Iterable, List, Optional, Set, Sequence
+
 
 from pyroaring import BitMap  # pylint: disable=no-name-in-module
 
@@ -91,7 +95,7 @@ from .plugin import Plugin
 from .sandbox import _SandboxFlags, SandboxCommandError
 from .sandbox._config import SandboxConfig
 from .sandbox._sandboxremote import SandboxRemote
-from .types import _HostMount, _Scope, _CacheBuildTrees, _KeyStrength, OverlapAction, _DisplayKey
+from .types import _Scope, _CacheBuildTrees, _KeyStrength, OverlapAction, _DisplayKey, _HostMount
 from ._artifact import Artifact
 from ._elementproxy import ElementProxy
 from ._elementsources import ElementSources
@@ -160,6 +164,35 @@ class DependencyConfiguration:
         self.config = config  # type: Optional[MappingNode]
         """The custom :term:`dependency configuration <Dependency configuration>`, or ``None``
         if no custom configuration was provided"""
+
+
+class _StagingDedup:
+    """De-duplicates staging and integration of elements by name.
+
+    The --with elements (from `bst shell --with`) are loaded as separate Element
+    instances from the primary element's closure, so they have different UIDs even
+    when they represent the same pipeline element. We therefore de-duplicate by
+    element name (via :meth:`Element._get_full_name`) rather than by UID.
+    """
+
+    def __init__(self, pre_staged: Iterator[Element]):
+        self._staged_names: set[str] = set()
+        self._integrated_names: set[str] = set()
+        for element in pre_staged:
+            self.mark_staged(element)
+            self.mark_integrated(element)
+
+    def is_staged(self, element: "Element") -> bool:
+        return element._get_full_name() in self._staged_names
+
+    def mark_staged(self, element: "Element") -> None:
+        self._staged_names.add(element._get_full_name())
+
+    def is_integrated(self, element: "Element") -> bool:
+        return element._get_full_name() in self._integrated_names
+
+    def mark_integrated(self, element: "Element") -> None:
+        self._integrated_names.add(element._get_full_name())
 
 
 class Element(Plugin):
@@ -373,7 +406,7 @@ class Element(Plugin):
         """
         raise ImplError("element plugin '{kind}' does not implement configure_sandbox()".format(kind=self.get_kind()))
 
-    def stage(self, sandbox: "Sandbox") -> None:
+    def stage(self, sandbox: Sandbox) -> None:
         """Stage inputs into the sandbox directories
 
         Args:
@@ -1012,30 +1045,6 @@ class Element(Plugin):
 
         return result
 
-    # _stage_dependency_artifacts()
-    #
-    # Stage element dependencies in scope, this is used for core
-    # functionality especially in the CLI which wants to stage specifically
-    # build or runtime dependencies.
-    #
-    # Args:
-    #    sandbox: The build sandbox
-    #    scope (_Scope): The scope of artifacts to stage
-    #    path An optional sandbox relative path
-    #    include: An optional list of domains to include files from
-    #    exclude: An optional list of domains to exclude files from
-    #    orphans: Whether to include files not spoken for by split domains
-    #
-    # Raises:
-    #    (:class:`.ElementError`): If any of the dependencies in `scope` have not
-    #                              yet produced artifacts, or if forbidden overlaps
-    #                              occur.
-    #
-    def _stage_dependency_artifacts(self, sandbox, scope, *, path=None, include=None, exclude=None, orphans=True):
-        with self._overlap_collectors[sandbox].session(OverlapAction.WARNING, path):
-            for dep in self._dependencies(scope):
-                dep._stage_artifact(sandbox, path=path, include=include, exclude=exclude, orphans=orphans, owner=self)
-
     # _new_from_load_element():
     #
     # Recursively instantiate a new Element instance, its sources
@@ -1427,7 +1436,14 @@ class Element(Plugin):
     # is used to stage things by the `bst artifact checkout` codepath
     #
     @contextmanager
-    def _prepare_sandbox(self, scope, shell=False, integrate=True, usebuildtree=False):
+    def _prepare_sandbox(
+        self,
+        scope,
+        shell: bool = False,
+        integrate=True,
+        usebuildtree=False,
+        other_elements: List[Element] | None = None,
+    ):
 
         # Assert first that we have a sandbox configuration
         if not self.__sandbox_config:
@@ -1443,16 +1459,50 @@ class Element(Plugin):
 
             if usebuildtree:
                 # Configure the sandbox from artifact metadata
+                assert self.__artifact, "Can't use buildtree with no artifact"
+                assert not other_elements, "Can't use buildtree with other elements"
                 self.__artifact.configure_sandbox(sandbox)
 
                 # Use the cached buildroot directly
                 buildrootvdir = self.__artifact.get_buildroot()
                 sandbox_vroot = sandbox.get_virtual_directory()
                 sandbox_vroot._import_files_internal(buildrootvdir, collect_result=False)
+
             elif shell and scope == _Scope.BUILD:
                 self.__configure_sandbox(sandbox)
                 # Stage what we need
-                self.__stage(sandbox)
+                with self.__collect_overlaps(sandbox):
+
+                    # stage the other elements
+                    # _dependencies does it's own deduping, so start with that for other_elements processing
+                    dedup = _StagingDedup(self._dependencies(scope))
+                    if other_elements:
+                        with self.timed_activity("Staging additional elements", silent_nested=True):
+                            collector = self._overlap_collectors.get(sandbox)
+                            assert (
+                                collector is not None
+                            ), "Attempted to stage additional elements without an overlap collector"
+                            with collector.session(OverlapAction.WARNING, None):
+                                for other in other_elements:
+                                    for dep in other._dependencies(_Scope.RUN):
+                                        if dedup.is_staged(dep):
+                                            continue
+                                        dedup.mark_staged(dep)
+                                        dep._stage_artifact(sandbox, owner=self)
+                    # Note: stage() stages the artifacts and then runs the integrate on them.
+                    # So stage the other_elements first,
+                    # and run the integration of other_elements afterwards.
+                    # Note: Stage may fail at this point, if it's not implemented or supported by the element plugin (e.g. junction)
+                    # It would be nice if we could do check this earlier..
+                    self.stage(sandbox)
+
+                    # integrate the other elements
+                    if other_elements:
+                        with self.timed_activity("Integrating additional elements into sandbox"), sandbox.batch():
+                            for other in other_elements:
+                                if not dedup.is_integrated(other):
+                                    other.integrate(sandbox)
+                                    dedup.mark_integrated(other)
             else:
                 # Runtime shell or `bst artifact checkout`
 
@@ -1461,8 +1511,21 @@ class Element(Plugin):
                 sandbox.set_environment(self.get_environment())
 
                 # Stage deps in the sandbox root
-                with self.timed_activity("Staging dependencies", silent_nested=True), self.__collect_overlaps(sandbox):
-                    self._stage_dependency_artifacts(sandbox, scope)
+                # _dependencies does it's own deduping, so start with that for other_elements processing
+                dedup = _StagingDedup(self._dependencies(scope))
+                with self.__collect_overlaps(sandbox), self.timed_activity("Staging dependencies", silent_nested=True):
+                    collector = self._overlap_collectors.get(sandbox)
+                    assert collector is not None, "Attempted to stage additional elements without an overlap collector"
+                    with collector.session(OverlapAction.WARNING, None):
+                        for dep in self._dependencies(scope):
+                            dep._stage_artifact(sandbox, owner=self)
+                        if other_elements:
+                            for other in other_elements:
+                                for dep in other._dependencies(_Scope.RUN):
+                                    if dedup.is_staged(dep):
+                                        continue
+                                    dedup.mark_staged(dep)
+                                    dep._stage_artifact(sandbox, owner=self)
 
                 # Run any integration commands provided by the dependencies
                 # once they are all staged and ready
@@ -1470,6 +1533,11 @@ class Element(Plugin):
                     with self.timed_activity("Integrating sandbox"), sandbox.batch():
                         for dep in self._dependencies(scope):
                             dep.integrate(sandbox)
+                        if other_elements:
+                            for other in other_elements:
+                                if not dedup.is_integrated(other):
+                                    other.integrate(sandbox)
+                                    dedup.mark_integrated(other)
 
             yield sandbox
 
@@ -1720,7 +1788,8 @@ class Element(Plugin):
                 self.log("Build environment for element {}".format(self.name), detail=env_dump)
 
                 # Step 2 - Stage
-                self.__stage(sandbox)
+                with self.__collect_overlaps(sandbox):
+                    self.stage(sandbox)
                 try:
                     # Step 3 - Assemble
                     collect = self.assemble(sandbox)  # pylint: disable=assignment-from-no-return
@@ -2059,6 +2128,7 @@ class Element(Plugin):
     #    prompt (str): A suitable prompt string for PS1
     #    command (list): An argv to launch in the sandbox
     #    usebuildtree (bool): Use the buildtree as its source
+    #    other_elements (List[Element]): Optional list of other runtime elements to stage in the sandbox
     #
     # Returns: Exit code
     def _shell(
@@ -2070,6 +2140,7 @@ class Element(Plugin):
         prompt: str | None = None,
         command: List[str] | None = None,
         usebuildtree: bool = False,
+        other_elements: List[Element] | None = None,
     ):
 
         # Fetch the main toplevel project, in case this is a junctioned
@@ -2092,7 +2163,9 @@ class Element(Plugin):
                         reason="relative-mount-path",
                     )
 
-        with self._prepare_sandbox(scope, shell=True, usebuildtree=usebuildtree) as sandbox:
+        with self._prepare_sandbox(
+            scope, shell=True, usebuildtree=usebuildtree, other_elements=other_elements
+        ) as sandbox:
             environment = sandbox._get_configured_environment() or self.get_environment()
             environment = copy.copy(environment)
             flags = _SandboxFlags.INTERACTIVE | _SandboxFlags.ROOT_READ_ONLY
@@ -2763,16 +2836,6 @@ class Element(Plugin):
     def __configure_sandbox(self, sandbox):
 
         self.configure_sandbox(sandbox)
-
-    # __stage():
-    #
-    # Internal method for calling public abstract stage() method.
-    #
-    def __stage(self, sandbox):
-
-        # Enable the overlap collector during the staging process
-        with self.__collect_overlaps(sandbox):
-            self.stage(sandbox)
 
     # __preflight():
     #
