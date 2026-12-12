@@ -205,7 +205,6 @@ class _NetrcPasswordManager:
 
 def _download_file(opener_creator, url, etag, directory, bearer_auth):
     opener = opener_creator.get_url_opener(bearer_auth)
-    default_name = os.path.basename(url)
     request = urllib.request.Request(url)
     request.add_header("Accept", "*/*")
     request.add_header("User-Agent", "BuildStream/2")
@@ -232,9 +231,9 @@ def _download_file(opener_creator, url, etag, directory, bearer_auth):
             etag = info["ETag"]
             length = info.get("Content-Length")
 
-            filename = info.get_filename(default_name)
-            filename = os.path.basename(filename)
-            local_file = os.path.join(directory, filename)
+            # Each download has its own temporary directory. The URL basename
+            # can be too long, and only the content hash is used in the mirror.
+            local_file = os.path.join(directory, "download")
             with open(local_file, "wb") as dest:
                 shutil.copyfileobj(response, dest)
 
