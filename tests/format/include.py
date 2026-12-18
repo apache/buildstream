@@ -365,3 +365,70 @@ def test_include_invalid_full_path(cli, tmpdir, datafiles):
     result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.MISSING_FILE)
     # Make sure the root cause provenance is in the output.
     assert "invalid.bst [line 4 column 7]" in result.stderr
+
+
+def test_junction_include(cli, tmpdir):
+    # The junction must be usable while project.conf itself is still
+    # being loaded. Its source and the option conditional are both local.
+    tmpdir.join("project.conf").write(textwrap.dedent("""
+        name: test
+        min-version: 2.0
+        options:
+          use_subproject:
+            type: bool
+            description: Use the subproject
+            default: true
+        (@): junction.bst:vars.yml
+    """))
+    tmpdir.join("junction.bst").write("kind: junction\n(@): junction.yml\n")
+    tmpdir.join("junction.yml").write(textwrap.dedent("""
+        (?):
+        - use_subproject:
+            sources:
+            - kind: local
+              path: subproject
+    """))
+    subproject = tmpdir.mkdir("subproject")
+    subproject.join("project.conf").write("name: subproject\nmin-version: 2.0\n")
+    subproject.join("vars.yml").write("variables:\n  included: yes\n")
+    tmpdir.join("target.bst").write("kind: stack\n")
+
+    result = cli.run(project=str(tmpdir), args=["show", "--format", "%{vars}", "target.bst"])
+    result.assert_success()
+    assert _yaml.load_data(result.output).get_str("included") == "yes"
+
+
+def test_junction_include_overrides(cli, tmpdir):
+    tmpdir.join("project.conf").write("name: test\nmin-version: 2.0\n")
+    tmpdir.join("junction.bst").write(textwrap.dedent("""
+        kind: junction
+        sources:
+        - kind: local
+          path: subproject
+        config:
+          overrides:
+            (@): overrides.yml
+    """))
+    tmpdir.join("overrides.yml").write("original.bst: replacement.bst\n")
+    tmpdir.join("replacement.bst").write("kind: stack\n")
+    subproject = tmpdir.mkdir("subproject")
+    subproject.join("project.conf").write("name: subproject\nmin-version: 2.0\n")
+    subproject.join("original.bst").write("kind: stack\n")
+    subproject.join("target.bst").write("kind: stack\ndepends:\n- original.bst\n")
+
+    result = cli.run(project=str(tmpdir), args=["show", "--format", "%{name}", "junction.bst:target.bst"])
+    result.assert_success()
+    assert result.output.splitlines() == ["replacement.bst", "junction.bst:target.bst"]
+
+
+def test_junction_include_subproject(cli, tmpdir):
+    # Even an indirect include must not pull in another project while
+    # loading a junction. Report the offending include rather than ignoring it.
+    tmpdir.join("project.conf").write("name: test\nmin-version: 2.0\n")
+    tmpdir.join("junction.bst").write("kind: junction\n(@): common.yml\n")
+    tmpdir.join("common.yml").write("(@): other.bst:fragment.yml\n")
+
+    result = cli.run(project=str(tmpdir), args=["show", "junction.bst"])
+    result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.INVALID_DATA)
+    assert "common.yml [line 1 column 5]" in result.stderr
+    assert "only include local files" in result.stderr
