@@ -19,6 +19,8 @@
 This module contains utilities that have been optimized in Cython
 """
 
+import hashlib
+
 from cpython.pystate cimport PyThreadState_SetAsyncExc
 from cpython.ref cimport PyObject
 from ._signals import TerminateException
@@ -33,6 +35,12 @@ def url_directory_name(str url):
     Returns:
        A string which can be used as a directory name
     """
+    # _transl produces one ASCII byte per character. Preserve existing
+    # mirror names up to the common 255-byte filename limit. The hyphen
+    # keeps hashed names distinct from anything _transl can produce.
+    if len(url) > 255:
+        return "sha256-" + hashlib.sha256(url.encode("utf-8")).hexdigest()
+
     return ''.join([_transl(x) for x in url])
 
 
