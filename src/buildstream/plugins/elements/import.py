@@ -57,19 +57,21 @@ class ImportElement(Element):
         return {"source": self.source, "target": self.target}
 
     def configure_sandbox(self, sandbox):
-        pass
+        # Tell the sandbox to mount the build root and install root
+        sandbox.mark_directory(self.get_variable("build-root"))
+        sandbox.mark_directory(self.get_variable("install-root"))
 
     def stage(self, sandbox):
-        pass
+        # Note: No dependencies to stage, only sources
+        self.stage_sources(sandbox,self.get_variable("build-root"))
 
     def assemble(self, sandbox):
 
-        # Stage sources into the input directory
-        self.stage_sources(sandbox, "input")
+        install_root = self.get_variable("install-root")
 
         rootdir = sandbox.get_virtual_directory()
-        inputdir = rootdir.open_directory("input")
-        outputdir = rootdir.open_directory("output", create=True)
+        inputdir = rootdir.open_directory(self.get_variable("build-root"))
+        outputdir = rootdir.open_directory(install_root, create=True)
 
         # The directory to grab
         inputdir = inputdir.open_directory(self.source.strip(os.sep))
@@ -84,7 +86,7 @@ class ImportElement(Element):
         outputdir.import_files(inputdir, collect_result=False)
 
         # And we're done
-        return "/output"
+        return install_root
 
     def generate_script(self):
         build_root = self.get_variable("build-root")
