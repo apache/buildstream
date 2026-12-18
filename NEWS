@@ -1,4 +1,22 @@
 =================
+buildstream 2.9.0
+=================
+
+  o Add --buildtree and --buildroot to bst artifact checkout (#2129)
+
+  o Add HTTP REST protocol support for CAS (#2190, #2223)
+
+  o Add path validation for element names (#2228)
+
+  o Add support for composing strings (#2202)
+
+  o Don't keep workspace mtimes in the files of an artifact (#2229)
+
+  o Drop support for Python 3.10 and add support for Python 3.15 (#2183, #2209)
+
+  o Error handling improvements (#2077, #2195, #2220)
+
+=================
 buildstream 2.8.2
 =================
 
