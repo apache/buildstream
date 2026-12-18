@@ -249,6 +249,10 @@ class ArtifactCache(AssetCache):
     #    (bool): True if the element is available remotely
     #
     def check_remotes_for_element(self, element):
+        key = element._get_cache_key()
+        if not key:
+            return False
+
         project = element._get_project()
         index_remotes, _ = self.get_remotes(project.name, False)
 
@@ -256,7 +260,7 @@ class ArtifactCache(AssetCache):
         if not index_remotes:
             return False
 
-        ref = element.get_artifact_name()
+        ref = element.get_artifact_name(key=key)
         for remote in index_remotes:
             remote.init()
 

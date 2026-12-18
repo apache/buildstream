@@ -158,3 +158,23 @@ def test_artifact_list_exact_contents_glob(cli, datafiles):
 
     for artifact in expected_artifacts:
         assert artifact in result.output
+
+
+@pytest.mark.datafiles(os.path.join(os.path.dirname(__file__), "project"))
+def test_artifact_list_contents_edited_workspace_without_cache_key(cli, tmpdir, datafiles):
+    project = str(datafiles)
+    workspace = tmpdir / "workspace"
+    element = "target-import.bst"
+
+    cli.run(project=project, args=["workspace", "open", "--directory", workspace, element]).assert_success()
+    cli.run(project=project, args=["--no-strict", "build", element]).assert_success()
+
+    with open(workspace / "foo", "a", encoding="utf-8") as source:
+        source.write("\nEdited in workspace\n")
+
+    # Without the dependency's cached artifact, the workspace's strong key is unknown.
+    cli.run(project=project, args=["--no-strict", "artifact", "delete", "import-bin.bst"]).assert_success()
+
+    result = cli.run(project=project, args=["--no-strict", "artifact", "list-contents", element])
+    result.assert_shell_error()
+    assert "has no cache key" in result.stderr

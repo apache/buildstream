@@ -118,6 +118,19 @@ def test_artifact_delete_element_and_artifact(cli, tmpdir, datafiles):
     assert cli.get_element_state(project, dep) != "cached"
 
 
+@pytest.mark.datafiles(DATA_DIR)
+def test_artifact_delete_missing_key(cli, datafiles):
+    project = str(datafiles)
+    untracked = "unaliased-tar.bst"  # Its source has no ref, so it has no cache key.
+    cached = "import-bin.bst"
+
+    cli.run(project=project, args=["build", cached]).assert_success()
+    assert cli.get_element_state(project, cached) == "cached"
+
+    cli.run(project=project, args=["artifact", "delete", untracked, cached]).assert_success()
+    assert cli.get_element_state(project, cached) != "cached"
+
+
 # Test that we receive the appropriate stderr when we try to delete an artifact
 # that is not present in the cache.
 @pytest.mark.datafiles(DATA_DIR)
