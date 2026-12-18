@@ -74,6 +74,7 @@ class Loader:
         self._loader_search_provenances = {}  # Dictionary of provenance nodes of ongoing child loader searches
 
         self._includes = Includes(self, copy_tree=True)
+        self._junction_includes = Includes(self, copy_tree=True, first_pass=True)
 
         assert project.name is not None
 
@@ -347,7 +348,10 @@ class Loader:
             raise
 
         kind = node.get_str(Symbol.KIND)
-        if kind in ("junction", "link"):
+        if kind == "junction":
+            # A junction can be needed to load project.conf itself.
+            self._junction_includes.process(node)
+        elif kind == "link":
             self._first_pass_options.process_node(node)
         elif only_first_pass:
             return None
