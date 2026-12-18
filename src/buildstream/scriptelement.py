@@ -214,7 +214,6 @@ class ScriptElement(Element):
         sandbox.mark_directory(self.__install_root)
 
     def stage(self, sandbox):
-
         # If self.layout_add() was never called, do the default staging of
         # everything in "/" and run the integration commands
         if not self.__layout:

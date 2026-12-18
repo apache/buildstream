@@ -49,7 +49,7 @@ class OverlapCollector:
         self._sessions = []  # type: List[OverlapCollectorSession]
 
         # The active session, if any
-        self._session = None  # type: Optional[OverlapCollectorSession]
+        self._session: OverlapCollectorSession | None = None
 
     # session()
     #
@@ -73,9 +73,11 @@ class OverlapCollector:
             location = "/"
 
         self._session = OverlapCollectorSession(self._element, action, location)
-
+        import sys
+        print("started overlap session", file=sys.stderr)
         # Run code body where staging results can be collected.
         yield
+        print("closed overlap session", file=sys.stderr)
 
         # Issue warnings for the current session, passing along previously completed sessions
         self._session.warnings(self._sessions)

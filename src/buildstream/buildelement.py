@@ -83,7 +83,7 @@ artifact collection purposes.
 
 import os
 
-from .element import Element, ElementError
+from .element import Element, ElementError, DependencyConfiguration
 
 _command_steps = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
