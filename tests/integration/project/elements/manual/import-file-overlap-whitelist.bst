@@ -7,4 +7,5 @@ sources:
 public:
   bst:
     overlap-whitelist:
-      - test.txt
+      - /test.txt
+      - /subdir/test.txt

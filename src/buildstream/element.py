@@ -64,6 +64,7 @@ Class Reference
 
 # For 3.7+ support, not necessary and deprecated in 3.14+
 from __future__ import annotations
+from sys import stderr
 
 import os
 import re
@@ -170,18 +171,21 @@ class _StagingDedup:
     """De-duplicates staging and integration of elements.
     """
 
-    def __init__(self, pre_staged: Iterator[Element],location = "/"):
+    def __init__(self, pre_staged: Iterator[Element]):
         self._staged_elements: set[int] = set()
         self._integrated_elements: set[int] = set()
         for element in pre_staged:
-            if hasattr(element, 'config') and element.config.get_str("location", "/") == location:
-                self.mark_staged(element)
-                self.mark_integrated(element)
+            self.mark_staged(element)
+            self.mark_integrated(element)
 
     def is_staged(self, element: "Element") -> bool:
+        import sys
+        print(f"Checking if {element._get_full_name()} with uid {element._unique_id} is already staged",file=sys.stderr)
         return element._unique_id in self._staged_elements
 
     def mark_staged(self, element: "Element") -> None:
+        import sys
+        print(f"Marking {element._get_full_name()} as staged with uid {element._unique_id}",file=sys.stderr)
         self._staged_elements.add(element._unique_id)
 
     def is_integrated(self, element: "Element") -> bool:
@@ -1076,7 +1080,7 @@ class Element(Plugin):
             custom_configurations = []
         else:
             custom_configurations = None
-
+        element: Element
         # Load the sources from the LoadElement
         element.__load_sources(load_element)
 
@@ -1465,6 +1469,8 @@ class Element(Plugin):
                 sandbox_vroot._import_files_internal(buildrootvdir, collect_result=False)
 
             elif shell and scope == _Scope.BUILD:
+                import sys
+                print("Build case", file=sys.stderr)
                 self.__configure_sandbox(sandbox)
                 # Stage what we need
                 with self.__collect_overlaps(sandbox):
@@ -1473,15 +1479,22 @@ class Element(Plugin):
                     # _dependencies does it's own deduping, so start with that for other_elements processing
                     dedup = _StagingDedup(self._dependencies(scope))
                     if other_elements:
-                        with self.timed_activity("Staging additional elements", silent_nested=True):
+                        import sys
+                        print("other_elements here",file=sys.stderr)
+                        with self.timed_activity("Staging additional elements"):
+                            print("huh uh",file=sys.stderr)
                             collector = self._overlap_collectors.get(sandbox)
                             assert (
                                 collector is not None
                             ), "Attempted to stage additional elements without an overlap collector"
                             with collector.session(OverlapAction.WARNING, None):
+                                print("huh",file=sys.stderr)
                                 for other in other_elements:
+                                    print("other element", file=sys.stderr)
                                     for dep in other._dependencies(_Scope.RUN):
+                                        print("other dep", file=sys.stderr)
                                         if dedup.is_staged(dep):
+                                            print(f"Already staged: {dep._get_full_name()}", file=sys.stderr)
                                             continue
                                         dedup.mark_staged(dep)
                                         dep._stage_artifact(sandbox, owner=self)
@@ -1490,6 +1503,7 @@ class Element(Plugin):
                     # and run the integration of other_elements afterwards.
                     # Note: Stage may fail at this point, if it's not implemented or supported by the element plugin (e.g. junction)
                     # It would be nice if we could do check this earlier..
+                    print("before staging",file=sys.stderr)
                     self.stage(sandbox)
 
                     # integrate the other elements
@@ -1560,10 +1574,12 @@ class Element(Plugin):
     #     vdirectory (Union[str, Directory]): A virtual directory object or local path to stage sources to.
     #
     def _stage_sources_at(self, vdirectory):
+        import sys
+        print("staging sources", file=sys.stderr)
 
         # It's advantageous to have this temporary directory on
         # the same file system as the rest of our cache.
-        with self.timed_activity("Staging sources", silent_nested=True):
+        with self.timed_activity("Staging sources"):
 
             if not isinstance(vdirectory, Directory):
                 vdirectory = FileBasedDirectory(vdirectory)
@@ -2935,9 +2951,12 @@ class Element(Plugin):
     @contextmanager
     def __collect_overlaps(self, sandbox):
         self._overlap_collectors[sandbox] = OverlapCollector(self)
+        import sys
         try:
+            print("Started collector",file=sys.stderr)
             yield
         finally:
+            print("killed collector",file=sys.stderr)
             del self._overlap_collectors[sandbox]
 
     # __sandbox():
