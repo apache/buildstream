@@ -28,8 +28,11 @@ from .exceptions import LoadErrorReason
 #    copy_tree (bool): Whether to make a copy, of tree in
 #                      provenance. Should be true if intended to be
 #                      serialized.
+#    first_pass (bool): Process junction elements with only local files
+#                       and first-pass project options.
 class Includes:
-    def __init__(self, loader, *, copy_tree=False):
+    def __init__(self, loader, *, copy_tree=False, first_pass=False):
+        self._first_pass = first_pass
         self._loader = loader
         self._loaded = {}
         self._copy_tree = copy_tree
@@ -61,7 +64,11 @@ class Includes:
             current_loader = self._loader
 
         if process_project_options:
-            current_loader.project.options.process_node(node)
+            project = current_loader.project
+            if self._first_pass:
+                project.first_pass_config.options.process_node(node)
+            else:
+                project.options.process_node(node)
 
         self._process_node(
             node,
@@ -150,6 +157,11 @@ class Includes:
         include_str = include.as_str()
         shortname = include_str
         if ":" in include_str:
+            if self._first_pass:
+                raise LoadError(
+                    "{}: Junction elements can only include local files".format(include.get_provenance()),
+                    LoadErrorReason.INVALID_DATA,
+                )
             junction, include_str = include_str.rsplit(":", 1)
             current_loader = loader.get_loader(junction, include)
             current_loader.project.ensure_fully_loaded()

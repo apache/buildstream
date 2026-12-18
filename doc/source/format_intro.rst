@@ -364,9 +364,18 @@ the previous one.
 
 .. important::
 
-   Files included across a junction cannot be used to inform the
-   declaration of a :mod:`junction element <elements.junction>`, as
-   this can present a circular dependency.
+   A :mod:`junction element <elements.junction>` can include local
+   files, for example to share a set of overrides across junctions:
+
+   .. code:: yaml
+
+      config:
+        overrides:
+          (@): includes/overrides.yml
+
+   The included files must also use only local includes. Loading a file
+   from a subproject while declaring a junction could introduce a
+   circular dependency.
 
    Any :ref:`variables <format_variables>`, :ref:`element
    overrides <project_element_overrides>`, :ref:`source
