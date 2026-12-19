@@ -881,15 +881,19 @@ class Loader:
 
         element = Element._new_from_load_element(load_element)
 
-        # Handle the case where a subproject has no ref
-        #
+        # An open workspace replaces the junction's sources, so tracking
+        # the junction cannot resolve a missing workspace directory.
         if not element._has_all_sources_resolved():
-            detail = "Try tracking the junction element with `bst source track {}`".format(filename)
-            raise LoadError(
-                "{}Subproject has no ref for junction: {}".format(provenance_str(), filename),
-                LoadErrorReason.SUBPROJECT_INCONSISTENT,
-                detail=detail,
-            )
+            workspace = element._get_workspace()
+            if workspace:
+                name = element._get_full_name()
+                message = f"Workspace directory for junction '{name}' not found: {workspace.get_absolute_path()}"
+                detail = f"Restore the directory or close the workspace with `bst workspace close {name}`"
+            else:
+                message = f"Subproject has no ref for junction: {filename}"
+                detail = f"Try tracking the junction element with `bst source track {filename}`"
+
+            raise LoadError(provenance_str() + message, LoadErrorReason.SUBPROJECT_INCONSISTENT, detail=detail)
 
         # Handle the case where a subproject needs to be fetched
         #
