@@ -198,6 +198,21 @@ def test_composite_strings(datafiles):
     assert base.get_str("description") == "incoming potato( The vehicle of choice for rainbow travel )potato"
 
 
+# Deep references use the iterative resolver. Its result must include the
+# whole expression, including literals and any other references.
+#
+def test_expansion_preserves_command_with_deep_references():
+    values = {"v0": "leaf", "option": "--verbose"}
+    for index in range(1, 501):
+        values["v{}".format(index)] = "%{v" + str(index - 1) + "}"
+    variables = Variables(Node.from_dict(values))
+    node = Node.from_dict({"command": "echo %{v500} %{option} end"})
+
+    variables.expand(node)
+
+    assert node.get_str("command") == "echo leaf --verbose end"
+
+
 def test_expansion_preserves_trailing_space():
     variables = Variables(Node.from_dict({"cmake-local": ""}))
     node = Node.from_dict({"cmake-args": "-DFOO %{cmake-local}"})
