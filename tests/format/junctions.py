@@ -154,6 +154,19 @@ def test_nested_include(cli, tmpdir, datafiles):
 
 
 #
+# Alphabetical order uses the names shown to the user, including junctions.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "nested-include"))
+def test_show_order_alpha(cli, datafiles):
+    project = str(datafiles)
+    targets = ["target.bst", "subproject.bst:target.bst", "subproject.bst:subsubproject.bst:target.bst"]
+    args = ["show", "--order", "alpha", "--deps", "none", "--format", "%{name}"]
+    result = cli.run(project=project, args=[*args, *targets])
+    result.assert_success()
+    assert result.output.splitlines() == sorted(targets)
+
+
+#
 # Test successful builds of deeply nested targets with both the top-level project
 # and a subproject configured to use `project.refs`
 #

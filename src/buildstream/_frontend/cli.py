@@ -668,7 +668,7 @@ def show(app, elements, deps, except_, order, format_):
             app.stream.query_cache(dependencies, need_state=True)
 
         if order == "alpha":
-            dependencies = sorted(dependencies)
+            dependencies = sorted(dependencies, key=lambda element: element._get_full_name())
 
         report = app.logger.show_pipeline(dependencies, format_)
         click.echo(report)
