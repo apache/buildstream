@@ -917,6 +917,157 @@ def test_include_vars(cli, datafiles):
     assert result_vars.get_str("resolved") == "The animal is a horsy"
 
 
+# An element or its overrides can use subproject variables and references
+# which can only be resolved after composition with the element.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+@pytest.mark.parametrize(
+    "configuration,fragment",
+    [
+        ({"elements": {"manual": {"(@)": "subproject.bst:manual.yml"}}}, {}),
+        ({"elements": {"manual": {"(@)": "subproject.bst:wrapper.yml"}}}, {}),
+        ({"(@)": "subproject.bst:project.yml"}, {}),
+        ({"(?)": [{"True": {"elements": {"manual": {"(@)": "subproject.bst:manual.yml"}}}}]}, {}),
+        ({}, {"(@)": "subproject.bst:manual.yml"}),
+        ({}, {"(@)": "subproject.bst:wrapper.yml"}),
+    ],
+    ids=["direct", "nested", "project", "conditional", "element", "nested-element"],
+)
+@pytest.mark.parametrize("greeting", [None, "Welcome"], ids=["default", "overridden"])
+def test_include_override_vars(cli, datafiles, configuration, fragment, greeting):
+    project = str(datafiles)
+    update_project(project, configuration)
+    element = {"kind": "manual", **fragment}
+    if greeting:
+        element["variables"] = {"greeting": greeting}
+    _yaml.roundtrip_dump(element, os.path.join(project, "target.bst"))
+
+    result = cli.run(
+        project=project, silent=True, args=["show", "--deps", "none", "--format", "%{config}", "target.bst"]
+    )
+    result.assert_success()
+    config = _yaml.load_data(result.output)
+    assert config.get_str_list("build-commands") == ["echo {} horsy from target.bst".format(greeting or "Hello")]
+
+
+# A fragment can also be included inside an element's configuration.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+def test_include_override_config(cli, datafiles):
+    project = str(datafiles)
+    element = {"kind": "manual", "config": {"(@)": "subproject.bst:commands.yml"}}
+    commands = {"build-commands": ["echo %{animal} from %{element-name}"]}
+    _yaml.roundtrip_dump(element, os.path.join(project, "target.bst"))
+    _yaml.roundtrip_dump(commands, os.path.join(project, "subproject", "commands.yml"))
+
+    result = cli.run(project=project, silent=True, args=["show", "--format", "%{config}", "target.bst"])
+    result.assert_success()
+    config = _yaml.load_data(result.output)
+    assert config.get_str_list("build-commands") == ["echo horsy from target.bst"]
+
+
+# A locally included fragment in the SDK can refer to values which
+# only exist in the final project or element.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+@pytest.mark.parametrize("filename", ["manual.yml", "wrapper.yml"])
+def test_include_project_defaults(cli, datafiles, filename):
+    project = str(datafiles)
+    update_project(project, {"(@)": "subproject.bst:" + filename})
+    defaults = {
+        "variables": {"label": "%{animal} in %{element-name}"},
+        "environment": {"LABEL": "%{label}"},
+        "aliases": {"local": "%{project-root-uri}/"},
+    }
+    _yaml.roundtrip_dump(defaults, os.path.join(project, "subproject", "manual.yml"))
+    _yaml.roundtrip_dump({"kind": "manual"}, os.path.join(project, "target.bst"))
+
+    result = cli.run(project=project, silent=True, args=["show", "--format", "%{env}", "target.bst"])
+    result.assert_success()
+    assert _yaml.load_data(result.output).get_str("LABEL") == "horsy in target.bst"
+
+
+# The condition itself can come from a local file and the overrides
+# in its branch can include a subproject fragment.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+def test_include_override_condition(cli, datafiles):
+    project = str(datafiles)
+    update_project(project, {"(?)": [{"(@)": "condition.yml"}]})
+    condition = {"True": {"elements": {"manual": {"(@)": "subproject.bst:manual.yml"}}}}
+    _yaml.roundtrip_dump(condition, os.path.join(project, "condition.yml"))
+    _yaml.roundtrip_dump({"kind": "manual"}, os.path.join(project, "target.bst"))
+
+    result = cli.run(project=project, silent=True, args=["show", "--format", "%{config}", "target.bst"])
+    result.assert_success()
+    assert _yaml.load_data(result.output).get_str_list("build-commands") == ["echo Hello horsy from target.bst"]
+
+
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+@pytest.mark.parametrize("filename", ["manual.yml", "wrapper.yml"])
+def test_include_source_variables(cli, datafiles, filename):
+    project = str(datafiles)
+    element = {"kind": "import", "variables": {"input": "target.bst"}, "(@)": "subproject.bst:" + filename}
+    sources = {"sources": [{"kind": "local", "path": "%{input}"}]}
+    _yaml.roundtrip_dump(sources, os.path.join(project, "subproject", "manual.yml"))
+    _yaml.roundtrip_dump(element, os.path.join(project, "target.bst"))
+
+    result = cli.run(project=project, silent=True, args=["show", "target.bst"])
+    result.assert_success()
+
+
+# Undefined references should be reported with provenance, including in
+# fields like descriptions and shell commands with no later expansion.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+@pytest.mark.parametrize("section", ["elements", "shell", "description", "config", "nocache", "project", "path"])
+def test_include_override_undefined_var(cli, datafiles, section):
+    project = str(datafiles)
+    fragment = {"(@)": "subproject.bst:invalid.yml"}
+    element = {"kind": "manual"}
+    if section == "elements":
+        update_project(project, {"elements": {"manual": fragment}})
+        data = {"config": {"build-commands": ["echo %{missing}"]}}
+    elif section == "nocache":
+        update_project(project, {"elements": {"manual": fragment}})
+        data = {"environment-nocache": ["%{missing}"]}
+    elif section == "project":
+        update_project(project, fragment)
+        data = {"elements": {"manual": {"environment-nocache": ["%{missing}"]}}}
+    elif section == "path":
+        element.update(fragment)
+        data = {"config": {"(@)": "%{missing}.yml"}}
+    elif section == "shell":
+        update_project(project, {"shell": fragment})
+        data = {"command": ["sh", "%{missing}"]}
+    elif section == "description":
+        element.update(fragment)
+        data = {"description": "%{missing}"}
+    else:
+        element["config"] = fragment
+        data = {"build-commands": ["echo %{missing}"]}
+
+    _yaml.roundtrip_dump(element, os.path.join(project, "target.bst"))
+    _yaml.roundtrip_dump(data, os.path.join(project, "subproject", "invalid.yml"))
+    result = cli.run(project=project, silent=True, args=["show", "target.bst"])
+    result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.UNRESOLVED_VARIABLE)
+    assert "invalid.yml [line" in result.stderr
+    assert "Reference to undefined variable 'missing'" in result.stderr
+
+
+# The subproject's variables are available when its conditionals are evaluated.
+#
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "include-vars"))
+def test_include_assertion_vars(cli, datafiles):
+    project = str(datafiles)
+    assertion = {"(?)": [{"True": {"(!)": "Unsupported animal: %{animal}"}}]}
+    _yaml.roundtrip_dump(assertion, os.path.join(project, "subproject", "include.yml"))
+
+    result = cli.run(project=project, silent=True, args=["show", "target.bst"])
+    result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.USER_ASSERTION)
+    assert "Unsupported animal: horsy" in result.stderr
+
+
 # This test verifies that project option conditional statements made
 # in an include file are resolved in the context of the project where
 # the include file originates.

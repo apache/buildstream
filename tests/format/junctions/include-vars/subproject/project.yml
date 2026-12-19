@@ -1,0 +1,3 @@
+elements:
+  manual:
+    (@): manual.yml

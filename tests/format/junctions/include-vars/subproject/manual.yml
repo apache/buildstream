@@ -1,0 +1,7 @@
+variables:
+  greeting: Hello
+  message: "%{greeting} %{animal}"
+
+config:
+  build-commands:
+  - echo %{message} from %{element-name}
