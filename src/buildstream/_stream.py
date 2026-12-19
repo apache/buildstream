@@ -1302,9 +1302,8 @@ class Stream:
 
     # redirect_element_names()
     #
-    # Takes a list of element names and returns a list where elements have been
-    # redirected to their source elements if the element file exists, and just
-    # the name, if not.
+    # Redirect elements to their sources when no workspace is registered
+    # under the given name and the element file exists.
     #
     # Args:
     #    elements (list of str): The element names to redirect
@@ -1319,7 +1318,9 @@ class Stream:
 
         for e in elements:
             element_path = os.path.join(element_dir, e)
-            if os.path.exists(element_path):
+            # Closing an existing workspace must not require loading the
+            # project. A project.conf include may need the missing workspace.
+            if not self.workspace_exists(e) and os.path.exists(element_path):
                 load_elements.append(e)
             else:
                 output_elements.add(e)

@@ -377,6 +377,7 @@ def test_inconsistent_junction(cli, tmpdir, datafiles, ref_storage, workspaced):
         assert str(provenance) in dep_result.stderr
 
         dep_result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.SUBPROJECT_INCONSISTENT)
+        assert "bst source track junction.bst" in dep_result.stderr
         etc_result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.SUBPROJECT_INCONSISTENT)
 
 

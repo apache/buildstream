@@ -107,6 +107,49 @@ def test_workspaced_junction_missing_project_conf(cli, datafiles):
     assert "target.bst [line 4 column 2]" in result.stderr
 
 
+# A project.conf include can make even loading the project depend on
+# a junction whose workspace has moved. Closing it must still be possible.
+@pytest.mark.datafiles(DATA_DIR)
+@pytest.mark.parametrize(
+    "junction,source_dir,close_target",
+    [
+        ("subproject.bst", "subproject", "subproject.bst"),
+        ("subproject.bst", "subproject", "--all"),
+        ("subproject.bst:subsubproject.bst", "subproject/subsubproject", "subproject.bst:subsubproject.bst"),
+    ],
+    ids=["direct", "all", "nested"],
+)
+def test_missing_junction_workspace(cli, tmpdir, datafiles, junction, source_dir, close_target):
+    project = os.path.join(str(datafiles), "nested")
+    workspace = os.path.join(str(tmpdir), "checkout")
+    moved = os.path.join(str(tmpdir), "moved")
+
+    # Include a fragment from the junction so the error originates in
+    # project.conf, before the requested element can be loaded.
+    source_dir = os.path.join(project, source_dir)
+    _yaml.roundtrip_dump({"variables": {"included": "yes"}}, os.path.join(source_dir, "vars.yml"))
+    update_project(project, {"(@)": junction + ":vars.yml"})
+
+    result = cli.run(project=project, args=["workspace", "open", "--directory", workspace, junction])
+    result.assert_success()
+    os.rename(workspace, moved)
+
+    result = cli.run(project=project, args=["show", "target.bst"])
+    result.assert_main_error(ErrorDomain.LOAD, LoadErrorReason.SUBPROJECT_INCONSISTENT)
+    assert "project.conf [line" in result.stderr
+    assert workspace in result.stderr
+    assert "bst workspace close " + junction in result.stderr
+    assert "bst source track" not in result.stderr
+
+    result = cli.run(project=project, args=["workspace", "close", close_target])
+    result.assert_success()
+    assert os.path.isfile(os.path.join(moved, "project.conf"))
+
+    result = cli.run(project=project, args=["show", "--format", "%{vars}", "--deps", "none", "target.bst"])
+    result.assert_success()
+    assert _yaml.load_data(result.output).get_str("included") == "yes"
+
+
 #
 # Test successful builds of deeply nested targets
 #
