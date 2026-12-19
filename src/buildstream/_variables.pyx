@@ -472,10 +472,12 @@ cdef class Variables:
 
         # We will collect the varnames and value expressions which need
         # to be resolved in the loop, sorted by dependency, and then
-        # finally reverse through them resolving them one at a time
+        # finally reverse through them resolving them one at a time.
+        # Queue the original expression first so it is resolved last,
+        # after all its dependencies.
         #
-        cdef list resolved_varnames = []
-        cdef list resolved_values = []
+        cdef list resolved_varnames = [varname]
+        cdef list resolved_values = [value_expression]
 
         step = ResolutionStep()
         step.init(varname, value_expression, None)
