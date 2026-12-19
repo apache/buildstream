@@ -1687,6 +1687,7 @@ def artifact_log(app, artifacts, out):
                 else:
                     log_name = os.path.splitext(name)[0] + ".log"
                     dest = os.path.join(out, log_name)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
                     shutil.copy(log_files[0], dest)
                     # write a log file
 

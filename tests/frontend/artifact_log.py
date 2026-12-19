@@ -69,6 +69,29 @@ def test_artifact_log(cli, datafiles, target, with_project):
 
 
 @pytest.mark.datafiles(DATA_DIR)
+def test_artifact_log_nested_elements(cli, datafiles):
+    project = str(datafiles)
+    elements = os.path.join(project, "elements")
+    logfiles = os.path.join(project, "logfiles")
+
+    # Both elements need the same output directory.
+    os.makedirs(os.path.join(elements, "core", "tools"))
+    targets = ["core/tools/import-bin.bst", "core/tools/import-dev.bst"]
+    for target in targets:
+        os.rename(os.path.join(elements, os.path.basename(target)), os.path.join(elements, target))
+
+    result = cli.run(project=project, args=["build", *targets])
+    result.assert_success()
+    result = cli.run(project=project, args=["artifact", "log", "--out", logfiles, *targets])
+    result.assert_success()
+
+    for target in targets:
+        logfile = os.path.join(logfiles, os.path.splitext(target)[0] + ".log")
+        with open(logfile, encoding="utf-8") as f:
+            assert target in f.read()
+
+
+@pytest.mark.datafiles(DATA_DIR)
 def test_artifact_log_files(cli, datafiles):
     project = str(datafiles)
 
