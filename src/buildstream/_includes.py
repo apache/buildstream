@@ -12,11 +12,65 @@
 #  limitations under the License.
 #
 import os
+
 from . import _yaml
 from .node import MappingNode, ScalarNode, SequenceNode
 from ._variables import Variables
 from ._exceptions import LoadError
 from .exceptions import LoadErrorReason
+
+# A cross-junction include can supply a whole file or a fragment at
+# any depth. True marks fields which get another expansion after YAML
+# composition. Other fields are strict. None matches any mapping key.
+_CONFIG_ONLY = {"config": True}
+_ELEMENT = {
+    "variables": True,
+    "environment": True,
+    "sandbox": True,
+    "config": True,
+    "public": True,
+    "depends": _CONFIG_ONLY,
+    "build-depends": _CONFIG_ONLY,
+    # Element consumes these keys before the source expands its config.
+    "sources": {"kind": False, "directory": False, "provenance": False, None: True},
+}
+_PROJECT = {
+    "elements": {None: _ELEMENT},
+    "sources": {None: _CONFIG_ONLY},
+    "variables": True,
+    "environment": True,
+    "sandbox": True,
+    "split-rules": True,
+    # Project expands aliases and mirrors with additional variables.
+    "aliases": True,
+    "mirrors": True,
+}
+
+
+def _child_section(section, key):
+    # Include paths and assertions must be resolved immediately, even
+    # inside a section which permits unresolved variables.
+    if key in ("(@)", "(!)"):
+        return False
+    if isinstance(section, bool) or key in ("(>)", "(<)", "(=)"):
+        return section
+    if key == "(?)":
+        # Each condition maps its expression to a fragment of this section.
+        return {None: section}
+    return section.get(key, section.get(None, False))
+
+
+def _fields(section, node):
+    if section is False:
+        yield False, node
+    elif isinstance(node, MappingNode):
+        for key, value in node.items():
+            yield from _fields(_child_section(section, key), value)
+    elif isinstance(node, SequenceNode):
+        for value in node:
+            yield from _fields(section, value)
+    else:
+        yield section is True, node
 
 
 # Includes()
@@ -43,7 +97,9 @@ class Includes:
     #    only_local (bool): Whether to ignore junction files
     #    process_project_options (bool): Whether to process options from current project
     def process(self, node, *, only_local=False, process_project_options=True):
-        self._process(node, only_local=only_local, process_project_options=process_project_options)
+        # The project processes its own options after processing includes.
+        section = _ELEMENT if process_project_options else _PROJECT
+        self._process(node, section, only_local=only_local, process_project_options=process_project_options)
 
     # _process()
     #
@@ -56,15 +112,32 @@ class Includes:
     #    current_loader (Loader): Use alternative loader (for junction files)
     #    only_local (bool): Whether to ignore junction files
     #    process_project_options (bool): Whether to process options from current project
-    def _process(self, node, *, included=None, current_loader=None, only_local=False, process_project_options=True):
+    #    section (dict or bool): Where the fragment is included
+    def _process(
+        self, node, section, *, included=None, current_loader=None, only_local=False, process_project_options=True
+    ):
         if current_loader is None:
             current_loader = self._loader
+
+        # A local include inside a subproject still belongs to that
+        # subproject. Expand the clone before evaluating assertions.
+        if current_loader != self._loader:
+            variables = current_loader.project.base_variables
+            assert variables is not None
+            # A partially resolved value can contain references which
+            # must still raise an error when used in a strict field.
+            contexts = {}
+            for partial, value in _fields(section, node):
+                if partial not in contexts:
+                    contexts[partial] = Variables(variables.clone(), partial=partial)
+                contexts[partial].expand(value)
 
         if process_project_options:
             current_loader.project.options.process_node(node)
 
         self._process_node(
             node,
+            section,
             included=included,
             only_local=only_local,
             current_loader=current_loader,
@@ -82,8 +155,9 @@ class Includes:
     #    current_loader (Loader): Use alternative loader (for junction files)
     #    only_local (bool): Whether to ignore junction files
     #    process_project_options (bool): Whether to process options from current project
+    #    section (dict or bool): Where the fragment is included
     def _process_node(
-        self, node, *, included=None, current_loader=None, only_local=False, process_project_options=True
+        self, node, section, *, included=None, current_loader=None, only_local=False, process_project_options=True
     ):
         if included is None:
             included = set()
@@ -119,6 +193,7 @@ class Includes:
                     included.add(file_path)
                     self._process(
                         include_node,
+                        section,
                         included=included,
                         current_loader=sub_loader,
                         only_local=only_local,
@@ -129,9 +204,12 @@ class Includes:
 
                 include_node._composite_under(node)
 
-        for value in node.values():
+        for key, value in node.items():
+            if isinstance(value, ScalarNode):
+                continue
             self._process_value(
                 value,
+                _child_section(section, key),
                 included=included,
                 current_loader=current_loader,
                 only_local=only_local,
@@ -167,20 +245,6 @@ class Includes:
             except LoadError as e:
                 raise LoadError("{}: {}".format(include.get_provenance(), e), e.reason, detail=e.detail) from e
 
-            # If the include is from a subproject, we need to expand variables
-            # in the context of the subproject's variables, the subproject is
-            # guaranteed at this stage to be fully loaded.
-            #
-            if current_loader != loader:
-                assert (
-                    current_loader.project.base_variables is not None
-                ), "{}: Attempted to include file from a subproject that isn't fully loaded".format(
-                    include.get_provenance()
-                )
-                variables_node = current_loader.project.base_variables.clone()
-                variables = Variables(variables_node)
-                variables.expand(self._loaded[key])
-
         return self._loaded[key], file_path, current_loader
 
     # _process_value()
@@ -193,14 +257,16 @@ class Includes:
     #    current_loader (Loader): Use alternative loader (for junction files)
     #    only_local (bool): Whether to ignore junction files
     #    process_project_options (bool): Whether to process options from current project
+    #    section (dict or bool): Where the fragment is included
     def _process_value(
-        self, value, *, included=None, current_loader=None, only_local=False, process_project_options=True
+        self, value, section, *, included=None, current_loader=None, only_local=False, process_project_options=True
     ):
         value_type = type(value)
 
         if value_type is MappingNode:
             self._process_node(
                 value,
+                section,
                 included=included,
                 current_loader=current_loader,
                 only_local=only_local,
@@ -210,6 +276,7 @@ class Includes:
             for v in value:
                 self._process_value(
                     v,
+                    section,
                     included=included,
                     current_loader=current_loader,
                     only_local=only_local,

@@ -108,6 +108,7 @@ cdef dict VALUE_EXPRESSION_CACHE = {
 #
 # Args:
 #     node (Node): A node loaded and composited with yaml tools
+#     partial (bool): Preserve undefined references for a later expansion
 #
 # Raises:
 #     LoadError, if unresolved variables, or cycles in resolution, occur.
@@ -116,11 +117,13 @@ cdef class Variables:
 
     cdef MappingNode _original
     cdef dict _values
+    cdef bint _partial
 
     #################################################################
     #                       Dunder Methods                          #
     #################################################################
-    def __init__(self, MappingNode node):
+    def __init__(self, MappingNode node, *, bint partial=False):
+        self._partial = partial
 
         # The original MappingNode, we need to keep this
         # around for proper error reporting.
@@ -370,6 +373,9 @@ cdef class Variables:
         cdef str sub
         cdef list value_expression
 
+        if self._partial and name not in self._values:
+            return "%{" + name + "}"
+
         value_expression = <list> self._values[name]
         if len(value_expression) > 1:
             sub = self._fast_expand_value_expression(value_expression, counter)
@@ -556,6 +562,11 @@ cdef class Variables:
         try:
             return <list> self._values[varname]
         except KeyError as e:
+            if self._partial:
+                # The iterative resolver looks up each dependency again
+                # when resolving the queued expressions.
+                self._values[varname] = ["%{" + varname + "}"]
+                return self._values[varname]
 
             # Either the provenance is the toplevel calling provenance,
             # or it is the provenance of the direct referee
