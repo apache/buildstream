@@ -134,6 +134,14 @@ def test_nested(cli, tmpdir, datafiles, target, expected):
         assert os.path.exists(os.path.join(checkoutdir, filename))
 
 
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "nested-include"))
+def test_nested_junction_glob(cli, datafiles):
+    project = str(datafiles)
+    result = cli.run(project=project, args=["artifact", "show", "subproject.bst:subsubproject.bst:t*.bst"])
+    result.assert_success()
+    assert result.output.strip() == "not cached subproject.bst:subsubproject.bst:target.bst"
+
+
 #
 # Test successful builds of nested junctions with deep includes
 #
