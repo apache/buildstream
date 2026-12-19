@@ -132,6 +132,50 @@ def test_show_glob(cli, tmpdir, datafiles, pattern, expected_elements):
         assert expected in output, "Expected result {} not found".format(expected)
 
 
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "simple"))
+def test_element_glob_trailing_slash(cli, datafiles):
+    project = str(datafiles)
+    config_path = os.path.join(project, "project.conf")
+    config = _yaml.roundtrip_load(config_path)
+    config["element-path"] = "elements/"
+    _yaml.roundtrip_dump(config, config_path)
+
+    result = cli.run(project=project, args=["show", "--deps", "none", "--format", "%{name}", "**target.bst"])
+    result.assert_success()
+    assert sorted(result.output.splitlines()) == ["subdir/target.bst", "target.bst"]
+
+
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "project"))
+@pytest.mark.parametrize("command", [["show", "--deps", "none", "--format", "%{name}"], ["artifact", "show"]])
+def test_show_junction_glob(cli, tmpdir, datafiles, command):
+    project = str(datafiles)
+    subproject_path = os.path.join(project, "files", "sub-project")
+    junction_path = os.path.join(project, "elements", "junction.bst")
+    generate_junction(tmpdir, subproject_path, junction_path, store_ref=True)
+
+    # An element glob should find the same targets as an explicit name,
+    # even when the junction has not been fetched yet.
+    result = cli.run(project=project, args=[*command, "junction.bst:import-*.bst", "import-bin.bst"])
+    result.assert_success()
+    assert sorted(line.split()[-1] for line in result.output.strip().splitlines()) == [
+        "import-bin.bst",
+        "junction.bst:import-etc.bst",
+    ]
+
+
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "project"))
+def test_show_wildcard_junction(cli, tmpdir, datafiles):
+    project = str(datafiles)
+    subproject_path = os.path.join(project, "files", "sub-project")
+    junction_path = os.path.join(project, "elements", "junction.bst")
+
+    # Resolving this junction would fail because it has no ref.
+    generate_junction(tmpdir, subproject_path, junction_path, store_ref=False)
+    result = cli.run(project=project, args=["show", "j*.bst:import-etc.bst"])
+    result.assert_success()
+    assert "No elements matched the glob expression: j*.bst:import-etc.bst" in result.stderr
+
+
 @pytest.mark.datafiles(os.path.join(DATA_DIR, "project"))
 @pytest.mark.parametrize(
     "target,except_,expected",

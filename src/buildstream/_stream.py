@@ -1563,6 +1563,10 @@ class Stream:
         valid_artifact_names: bool = False,
     ) -> Tuple[List[Element], List[Element], List[Element]]:
 
+        # Expanding element globs can already load junctions.
+        if self._project:
+            self._project.load_context.set_rewritable(rewritable)
+
         # First determine which of the user specified targets are artifact
         # names and which are element names.
         element_names, artifact_names = self._expand_and_classify_targets(
@@ -1572,9 +1576,6 @@ class Stream:
         # We need a project in order to load elements
         if element_names:
             self._assert_project("Unable to load elements: {}".format(", ".join(element_names)))
-
-        if self._project:
-            self._project.load_context.set_rewritable(rewritable)
 
         # Load elements and except elements
         if element_names:
@@ -2195,24 +2196,24 @@ class Stream:
                     reason="glob-elements-without-project",
                 )
 
-            # Collect a list of `all_elements` in the project, stripping out the leading
-            # project directory and element path prefix, to produce only element names.
-            #
-            all_elements = []
-            element_path_length = len(self._project.element_path) + 1
-            for dirpath, _, filenames in os.walk(self._project.element_path):
-                for filename in filenames:
-                    if filename.endswith(".bst"):
-                        element_name = os.path.join(dirpath, filename)
-                        element_name = element_name[element_path_length:]
-                        all_elements.append(element_name)
-
-            # Glob the elements and add the results to the set
-            #
+            # Search each project's element path at most once. Only follow
+            # explicitly named junctions, so a wildcard never fetches subprojects.
+            project_elements = {}
             for glob in element_globs:
-                glob_results = list(utils.glob(all_elements, glob))
+                junction, separator, pattern = glob.rpartition(":")
+                project = self._project
+                if separator:
+                    if not junction or any(c in "*?[" for c in junction):
+                        self._context.messenger.warn("No elements matched the glob expression: {}".format(glob))
+                        continue
+                    project = project.loader.get_loader(junction, None).project
+
+                if project not in project_elements:
+                    project_elements[project] = _list_element_names(project.element_path)
+
+                glob_results = list(utils.glob(project_elements[project], pattern))
                 for element_name in glob_results:
-                    element_names[element_name] = True
+                    element_names[junction + separator + element_name] = True
                 if not glob_results:
                     self._context.messenger.warn("No elements matched the glob expression: {}".format(glob))
 
@@ -2226,6 +2227,21 @@ class Stream:
                 self._context.messenger.warn("No artifact names matched the glob expression: {}".format(glob))
 
         return list(element_names), list(artifact_names)
+
+
+# Return element names relative to the project's element path.
+#
+def _list_element_names(element_path: str) -> List[str]:
+    elements = []
+    for dirpath, dirs, filenames in os.walk(element_path):
+        # As for default targets, skip BuildStream's staged junctions.
+        if ".bst" in dirs:
+            dirs.remove(".bst")
+        relative_dir = os.path.relpath(dirpath, element_path)
+        for filename in filenames:
+            if filename.endswith(".bst"):
+                elements.append(filename if relative_dir == "." else os.path.join(relative_dir, filename))
+    return elements
 
 
 # _handle_compression()
