@@ -241,6 +241,24 @@ def test_open_defaultlocation(cli, tmpdir, datafiles):
 
 
 @pytest.mark.datafiles(DATA_DIR)
+def test_open_relative_workspacedir(cli, tmpdir, datafiles):
+    project = str(datafiles)
+    creator = WorkspaceCreator(cli, tmpdir, datafiles)
+    element_name, _, workspace = creator.create_workspace_element("tar")
+    cli.configure({"workspacedir": "./workspace_cmd/"})
+
+    result = cli.run(project=project, cwd=project, args=["workspace", "open", element_name])
+    result.assert_success()
+    assert os.path.isfile(os.path.join(workspace, "usr", "bin", "hello"))
+
+    # Listing from another directory must still find the same workspace.
+    result = cli.run(project=project, args=["workspace", "list"])
+    result.assert_success()
+    workspaces = _yaml.load_data(result.output).get_sequence("workspaces")
+    assert workspaces.mapping_at(0).get_str("directory") == workspace
+
+
+@pytest.mark.datafiles(DATA_DIR)
 def test_open_defaultlocation_exists(cli, tmpdir, datafiles):
     workspace_object = WorkspaceCreator(cli, tmpdir, datafiles)
 

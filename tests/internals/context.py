@@ -127,6 +127,26 @@ def test_context_priority(datafiles):
 #######################################
 #          Test failure modes         #
 #######################################
+@pytest.mark.parametrize(
+    "directory, path",
+    [
+        ("cachedir", "cache"),
+        ("sourcedir", "sources"),
+        ("logdir", "logs"),
+        ("workspacedir", ".."),
+        ("workspacedir", "a/../../b"),
+    ],
+)
+def test_context_invalid_relative_directory(context_fixture, tmp_path, directory, path):
+    config = str(tmp_path / "buildstream.conf")
+    _yaml.roundtrip_dump({directory: path}, config)
+
+    with pytest.raises(LoadError) as exc:
+        context_fixture["context"].load(config)
+
+    assert exc.value.reason == LoadErrorReason.INVALID_DATA
+
+
 @pytest.mark.datafiles(os.path.join(DATA_DIR))
 def test_context_load_missing_config(context_fixture, datafiles):
     context = context_fixture["context"]

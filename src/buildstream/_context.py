@@ -330,10 +330,15 @@ class Context:
             path = os.path.normpath(path)
             setattr(self, directory, path)
 
-            # Relative paths don't make sense in user configuration. The exception is
-            # workspacedir where `.` is useful as it will be combined with the name
-            # specified on the command line.
-            if not os.path.isabs(path) and not (directory == "workspacedir" and path == "."):
+            # Workspace paths are resolved from the working directory when opening
+            # a workspace. After normalization only a leading ".." can go above it.
+            if directory == "workspacedir":
+                if path == os.pardir or path.startswith(os.pardir + os.sep):
+                    raise LoadError(
+                        "Relative workspacedir must not point above the current directory",
+                        LoadErrorReason.INVALID_DATA,
+                    )
+            elif not os.path.isabs(path):
                 raise LoadError("{} must be an absolute path".format(directory), LoadErrorReason.INVALID_DATA)
 
         # add directories not set by users

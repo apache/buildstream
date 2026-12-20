@@ -100,11 +100,11 @@ Attributes
 
   .. note::
 
-     By default this is configured to ``.``, which is to say workspaces are
-     created as a subdirectory of the current working directory by default.
-
-     Because of this, the ``workspacedir`` directory is the only directory
-     which is allowed to be declared as a relative path.
+     Unlike the other directories, ``workspacedir`` can be a relative path.
+     The default, ``.``, creates workspaces in the current working directory.
+     For example, set ``workspacedir: ./workspaces`` to open ``hello.bst`` in
+     ``./workspaces/hello``. To place workspaces above the current working
+     directory, use an absolute path.
 
 
 .. _config_local_cache:
