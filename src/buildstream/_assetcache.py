@@ -95,7 +95,8 @@ class AssetRemote(BaseRemote):
                     )
                 else:
                     raise RemoteError(
-                        "Remote initialisation failed with status {}: {}".format(e.code().name, e.details())
+                        "Writable cache check failed: PushBlob returned {}: {}. "
+                        "Check the cache's write credentials and endpoint configuration.".format(e.code().name, e.details())
                     )
 
     # fetch_blob():
