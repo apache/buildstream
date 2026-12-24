@@ -15,6 +15,7 @@
 # Pylint doesn't play well with fixtures and dependency injection from pytest
 # pylint: disable=redefined-outer-name
 
+from contextlib import nullcontext
 import os
 import sys
 import shutil
@@ -25,7 +26,7 @@ from buildstream import _yaml
 from buildstream.exceptions import ErrorDomain, LoadErrorReason
 from buildstream.types import CoreWarnings
 
-from tests.testutils import generate_junction
+from tests.testutils import create_artifact_share, generate_junction
 
 from . import configure_project
 
@@ -591,6 +592,41 @@ def test_strict_dependencies(cli, datafiles, target, expected_state):
     states = cli.get_element_states(project, ["base.bst", target])
     assert states["base.bst"] == "buildable"
     assert states[target] == expected_state
+
+
+# A dependency without a ref prevents the strict key from being computed,
+# even when a previous build left a usable weak key in the cache.
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "strict-depends"))
+@pytest.mark.parametrize("remote", [False, True], ids=["local", "remote"])
+def test_show_missing_dependency_ref(cli, tmpdir, datafiles, remote):
+    project = str(datafiles)
+    target = "non-strict-depends.bst"
+    repo = create_repo("tar", str(tmpdir))
+    ref = repo.create(os.path.join(project, "files"))
+    base = os.path.join(project, "elements", "base.bst")
+    _yaml.roundtrip_dump({"kind": "import", "sources": [repo.source_config(ref)]}, base)
+
+    with create_artifact_share(os.path.join(str(tmpdir), "remote-cache")) if remote else nullcontext() as cache:
+        if remote:
+            cli.configure({"cache": {"storage-service": {"url": cache.repo}}})
+
+        result = cli.run(project=project, args=["build", target])
+        result.assert_success()
+        assert cli.get_element_state(project, target) == "cached"
+
+        _yaml.roundtrip_dump({"kind": "import", "sources": [repo.source_config()]}, base)
+        states = cli.get_element_states(project, [target])
+        assert states["base.bst"] == "no reference"
+        assert states[target] == "waiting"
+
+        # There is no strict artifact name to look up on an artifact server either.
+        if remote:
+            result = cli.run(project=project, args=["artifact", "show", "--artifact-remote", cache.repo, target])
+            result.assert_success()
+            assert "not cached " + target in result.output
+
+        cli.configure({"projects": {"test": {"strict": False}}})
+        assert cli.get_element_state(project, target) == "cached"
 
 
 @pytest.mark.datafiles(os.path.join(DATA_DIR, "project"))
