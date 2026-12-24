@@ -1884,6 +1884,15 @@ class Element(Plugin):
             strong_key=self.__strict_cache_key,
             weak_key=self.__weak_cache_key,
         )
+        # An unresolved build dependency can leave us with only a weak
+        # key. In strict mode, do not let the lookup fall back to that key.
+        if strict and self.__strict_cache_key is None:
+            artifact._cached = False
+            self.__artifact = artifact
+            self.__pull_pending = False
+            self.__cached_remotely = False
+            return False
+
         artifact.query_cache()
 
         self.__pull_pending = False
