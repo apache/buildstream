@@ -918,6 +918,9 @@ class Stream:
 
         artifact_logs = {}
         for obj in target_objects:
+            if obj._get_cache_key() is None:
+                self._context.messenger.warn("{} has no cache key".format(obj._get_full_name()))
+                continue
             ref = obj.get_artifact_name()
             if not obj._cached():
                 self._context.messenger.warn("{} is not cached".format(ref))
@@ -948,7 +951,12 @@ class Stream:
 
         elements_to_files = {}
         for obj in target_objects:
-            ref = obj.get_artifact_name()
+            key = obj._get_cache_key()
+            if not key:
+                self._context.messenger.warn("{} has no cache key".format(obj.name))
+                continue
+
+            ref = obj.get_artifact_name(key=key)
             if not obj._cached():
                 self._context.messenger.warn("{} is not cached".format(ref))
                 obj.name = {ref: "No artifact cached"}
@@ -982,6 +990,8 @@ class Stream:
         for obj in target_objects:
             for key_strength in [_KeyStrength.STRONG, _KeyStrength.WEAK]:
                 key = obj._get_cache_key(strength=key_strength)
+                if key is None:
+                    continue
                 remove_refs.add(obj.get_artifact_name(key=key))
 
         ref_removed = False
