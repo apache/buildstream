@@ -918,6 +918,9 @@ class Stream:
 
         artifact_logs = {}
         for obj in target_objects:
+            if obj._get_cache_key() is None:
+                self._context.messenger.warn("{} has no cache key".format(obj._get_full_name()))
+                continue
             ref = obj.get_artifact_name()
             if not obj._cached():
                 self._context.messenger.warn("{} is not cached".format(ref))

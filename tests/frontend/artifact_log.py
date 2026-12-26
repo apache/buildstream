@@ -101,3 +101,20 @@ def test_artifact_log_files(cli, datafiles):
     with open(import_bin, "r", encoding="utf-8") as f:
         data = f.read()
         assert len(re.findall(pattern, data, re.MULTILINE)) > 0
+
+
+@pytest.mark.datafiles(DATA_DIR)
+def test_artifact_log_missing_key(cli, datafiles):
+    project = str(datafiles)
+    untracked = "unaliased-tar.bst"  # Its source has no ref, so it has no cache key.
+    cached = "import-bin.bst"
+
+    cli.run(project=project, args=["build", cached]).assert_success()
+
+    expected = cli.run(project=project, args=["artifact", "log", cached])
+    expected.assert_success()
+
+    result = cli.run(project=project, args=["artifact", "log", untracked, cached])
+    result.assert_success()
+    assert result.output == expected.output
+    assert "{} has no cache key".format(untracked) in result.stderr
