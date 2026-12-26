@@ -36,6 +36,18 @@ def test_load_yaml(datafiles):
     assert loaded.get_str("kind") == "pony"
 
 
+def test_duplicate_key(tmp_path):
+    filename = tmp_path / "test.bst"
+    filename.write_text("kind: stack\n(@): first.yml\n(@): second.yml\n")
+
+    with pytest.raises(LoadError) as exc:
+        _yaml.load(str(filename), shortname="test.bst")
+
+    assert exc.value.reason == LoadErrorReason.INVALID_YAML
+    assert "test.bst" in str(exc.value)
+    assert "Duplicate key (@)" in str(exc.value)
+
+
 def assert_provenance(filename, line, col, node):
     provenance = node.get_provenance()
 
