@@ -43,6 +43,7 @@ class YAMLLoadError(Exception):
 # Represents the various states in which the Representer can be
 # while parsing yaml.
 cdef enum RepresenterState:
+    error = -1
     doc
     init
     stream
@@ -51,7 +52,9 @@ cdef enum RepresenterState:
     wait_value
 
 
-ctypedef RepresenterState (*representer_action)(Representer, object)
+# Propagate exceptions from the callbacks even with Cython 0.29, where
+# C return types do not get an implicit exception check.
+ctypedef RepresenterState (*representer_action)(Representer, object) except RepresenterState.error
 
 # Representer for YAML events comprising input to the BuildStream format.
 #
@@ -157,24 +160,24 @@ cdef class Representer:
             return self._handle_init_StreamStartEvent
         return NULL
 
-    cdef RepresenterState _handle_init_StreamStartEvent(self, object ev):
+    cdef RepresenterState _handle_init_StreamStartEvent(self, object ev) except RepresenterState.error:
         return RepresenterState.stream
 
-    cdef RepresenterState _handle_stream_DocumentStartEvent(self, object ev):
+    cdef RepresenterState _handle_stream_DocumentStartEvent(self, object ev) except RepresenterState.error:
         return RepresenterState.doc
 
-    cdef RepresenterState _handle_doc_MappingStartEvent(self, object ev):
+    cdef RepresenterState _handle_doc_MappingStartEvent(self, object ev) except RepresenterState.error:
         newmap = MappingNode.__new__(MappingNode, self._file_index, ev.start_mark.line, ev.start_mark.column, {})
         self.output.append(newmap)
         return RepresenterState.wait_key
 
-    cdef RepresenterState _handle_wait_key_ScalarEvent(self, object ev):
+    cdef RepresenterState _handle_wait_key_ScalarEvent(self, object ev) except RepresenterState.error:
         if ev.value in self.output[-1]:
             raise YAMLLoadError(f"Duplicate key {ev.value} at line {ev.start_mark.line} column {ev.start_mark.column}")
         self.keys.append(ev.value)
         return RepresenterState.wait_value
 
-    cdef RepresenterState _handle_wait_value_ScalarEvent(self, object ev):
+    cdef RepresenterState _handle_wait_value_ScalarEvent(self, object ev) except RepresenterState.error:
         key = self.keys.pop()
         # Preserve separators in quoted string prefixes and suffixes only.
         strip_value = not (key in ("(<)", "(>)") and ev.style in ("'", '"'))
@@ -183,13 +186,13 @@ cdef class Representer:
                                ev.value, strip_value)
         return RepresenterState.wait_key
 
-    cdef RepresenterState _handle_wait_value_MappingStartEvent(self, object ev):
+    cdef RepresenterState _handle_wait_value_MappingStartEvent(self, object ev) except RepresenterState.error:
         cdef RepresenterState new_state = self._handle_doc_MappingStartEvent(ev)
         key = self.keys.pop()
         (<MappingNode> self.output[-2]).value[key] = self.output[-1]
         return new_state
 
-    cdef RepresenterState _handle_wait_key_MappingEndEvent(self, object ev):
+    cdef RepresenterState _handle_wait_key_MappingEndEvent(self, object ev) except RepresenterState.error:
         # We've finished a mapping, so pop it off the output stack
         # unless it's the last one in which case we leave it
         if len(self.output) > 1:
@@ -201,20 +204,20 @@ cdef class Representer:
         else:
             return RepresenterState.doc
 
-    cdef RepresenterState _handle_wait_value_SequenceStartEvent(self, object ev):
+    cdef RepresenterState _handle_wait_value_SequenceStartEvent(self, object ev) except RepresenterState.error:
         self.output.append(SequenceNode.__new__(
             SequenceNode, self._file_index, ev.start_mark.line, ev.start_mark.column, []))
         (<MappingNode> self.output[-2]).value[self.keys[-1]] = self.output[-1]
         return RepresenterState.wait_list_item
 
-    cdef RepresenterState _handle_wait_list_item_SequenceStartEvent(self, object ev):
+    cdef RepresenterState _handle_wait_list_item_SequenceStartEvent(self, object ev) except RepresenterState.error:
         self.keys.append(len((<SequenceNode> self.output[-1]).value))
         self.output.append(SequenceNode.__new__(
             SequenceNode, self._file_index, ev.start_mark.line, ev.start_mark.column, []))
         (<SequenceNode> self.output[-2]).value.append(self.output[-1])
         return RepresenterState.wait_list_item
 
-    cdef RepresenterState _handle_wait_list_item_SequenceEndEvent(self, object ev):
+    cdef RepresenterState _handle_wait_list_item_SequenceEndEvent(self, object ev) except RepresenterState.error:
         # When ending a sequence, we need to pop a key because we retain the
         # key until the end so that if we need to mutate the underlying entry
         # we can.
@@ -225,22 +228,22 @@ cdef class Representer:
         else:
             return RepresenterState.wait_key
 
-    cdef RepresenterState _handle_wait_list_item_ScalarEvent(self, object ev):
+    cdef RepresenterState _handle_wait_list_item_ScalarEvent(self, object ev) except RepresenterState.error:
         (<SequenceNode> self.output[-1]).value.append(
            ScalarNode.__new__(ScalarNode, self._file_index, ev.start_mark.line, ev.start_mark.column, ev.value))
         return RepresenterState.wait_list_item
 
-    cdef RepresenterState _handle_wait_list_item_MappingStartEvent(self, object ev):
+    cdef RepresenterState _handle_wait_list_item_MappingStartEvent(self, object ev) except RepresenterState.error:
         cdef RepresenterState new_state = self._handle_doc_MappingStartEvent(ev)
         (<SequenceNode> self.output[-2]).value.append(self.output[-1])
         return new_state
 
-    cdef RepresenterState _handle_doc_DocumentEndEvent(self, object ev):
+    cdef RepresenterState _handle_doc_DocumentEndEvent(self, object ev) except RepresenterState.error:
         if len(self.output) != 1:
             raise YAMLLoadError("Zero, or more than one document found in YAML stream")
         return RepresenterState.stream
 
-    cdef RepresenterState _handle_stream_StreamEndEvent(self, object ev):
+    cdef RepresenterState _handle_stream_StreamEndEvent(self, object ev) except RepresenterState.error:
         return RepresenterState.init
 
 
