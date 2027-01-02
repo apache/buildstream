@@ -168,6 +168,14 @@ to a truthy value.
      - debug == True:
          enable-debug: True
 
+When the ``relocate`` option is ``True`` and ``debug`` is ``False``, this
+resolves to:
+
+.. code:: yaml
+
+   variables:
+     prefix: "/opt"
+     enable-debug: False
 
 Expressions are evaluated in the specified order, and each time an expression
 evaluates to a truthy value, its value will be composited to the parent dictionary
@@ -187,7 +195,7 @@ Nesting of conditional statements is also supported.
      - logging == True:
          enable-logging: True
          (?):
-	 - debugging == True:
+         - debugging == True:
              enable-debug: True
 
 
@@ -228,7 +236,6 @@ a custom error message to the user building their project.
 This is only useful when used with conditionals, allowing the project
 author to assert some invalid configurations.
 
-
 **Example:**
 
 .. code:: yaml
@@ -240,56 +247,110 @@ author to assert some invalid configurations.
          (!): |
 
            Impossible to print any debugging information when
-	   logging is disabled.
+           logging is disabled.
 
 
 .. _format_directives_list_prepend:
 
 (<) Prepend
-~~~~~~~~~~~~~~~~
+~~~~~~~~~~~
 Indicates that the value should be prepended to the target value,
 instead of the default behaviour which is to replace the target value.
 
 When applying to a list, it will insert the new list items before the target list items.
 When applying to a string, it will prefix the new string onto the target string.
+Leading and trailing whitespace in quoted strings is preserved during composition
+and stripped from the final value.
 
-**Example:**
+**Example for lists:**
 
-For lists:
+An element using ``kind: autotools`` has the following default
+``configure-commands`` from the plugin:
 
 .. code:: yaml
 
    config:
      configure-commands:
-       # Before configuring, lets make sure we're using
-       # the latest config.sub & config.guess
-       (<):
-       - cp %{datadir}/automake-*/config.{sub,guess} .
+     - |
+       %{autogen}
+     - |
+       %{configure}
 
-
-For strings:
+In the element, additional ``configure-commands`` can be set before the default ones:
 
 .. code:: yaml
 
-   string-property:
-     (<): "start"
+   kind: autotools
+
+   # ...
+
+   config:
+     configure-commands:
+       (<):
+       # Before configuring, let's make sure we're using
+       # the latest config.sub & config.guess
+       - cp %{datadir}/automake-*/config.{sub,guess} .
+
+which results in the following ``configure-commands`` being loaded by BuildStream:
+
+.. code:: yaml
+
+   kind: autotools
+
+   # ...
+
+   config:
+     configure-commands:
+     # Before configuring, let's make sure we're using
+     # the latest config.sub & config.guess
+     - cp %{datadir}/automake-*/config.{sub,guess} .
+     - |
+       %{autogen}
+     - |
+       %{configure}
+
+**Example for strings:**
+
+By default, BuildStream sets ``PATH`` in the
+:ref:`builtin defaults <project_builtin_defaults>`:
+
+.. code:: yaml
+
+   environment:
+     PATH: /usr/bin:/bin:/usr/sbin:/sbin
+
+In ``project.conf`` or an element, an additional directory can be prepended to ``PATH``:
+
+.. code:: yaml
+
+   environment:
+     PATH:
+       (<): "/opt/bin:"
+
+which results in the following ``PATH`` value being loaded by BuildStream:
+
+.. code:: yaml
+
+   environment:
+     PATH: /opt/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 
 .. _format_directives_list_append:
 
 (>) Append
-~~~~~~~~~~~~~~~
-Indicates that the values should be appended to its target, instead
-of the default behavior which is to replace it.
+~~~~~~~~~~
+Indicates that the value should be appended to the target value,
+instead of the default behavior which is to replace the target value.
 
+When applying to a list, it will place the new list items at the end of the target list.
+When applying to a string, it will append the new string onto the end of the target string.
+Leading and trailing whitespace in quoted strings is preserved during composition
+and stripped from the final value.
 
-When applying to a list, it will place the new list items at the end of the list.
-When applying to a string, it will place the string value as a postfix.
-Whitespace is preserved during composition and stripped from the final value.
-For example, ``(>): " -foo"`` appends a space followed by ``-foo`` to a flags variable.
+**Example for lists:**
 
-
-**Example:**
+By default, an element's ``devel`` :ref:`split-rules <public_split_rules>` come
+from the :ref:`builtin defaults <project_builtin_defaults>`:
 
 .. code:: yaml
 
@@ -297,16 +358,90 @@ For example, ``(>): " -foo"`` appends a space followed by ``-foo`` to a flags va
      bst:
        split-rules:
          devel:
-	   # This element also adds some extra stubs which
-	   # need to be included in the devel domain
-	   (>):
+         - |
+           %{includedir}
+         - |
+           %{includedir}/**
+         - |
+           %{libdir}/lib*.a
+         - |
+           %{libdir}/lib*.la
+         - |
+           %{libdir}/pkgconfig/*.pc
+         - |
+           %{datadir}/pkgconfig/*.pc
+         - |
+           %{datadir}/aclocal/*.m4
+
+In the element, additional patterns can be appended to the default list:
+
+.. code:: yaml
+
+   public:
+     bst:
+       split-rules:
+         devel:
+           (>):
+           # This element also adds some extra stubs which
+           # need to be included in the devel domain
            - "%{libdir}/*.stub"
+
+which results in the following ``devel`` split rules being loaded by BuildStream:
+
+.. code:: yaml
+
+   public:
+     bst:
+       split-rules:
+         devel:
+         - |
+           %{includedir}
+         - |
+           %{includedir}/**
+         - |
+           %{libdir}/lib*.a
+         - |
+           %{libdir}/lib*.la
+         - |
+           %{libdir}/pkgconfig/*.pc
+         - |
+           %{datadir}/pkgconfig/*.pc
+         - |
+           %{datadir}/aclocal/*.m4
+         # This element also adds some extra stubs which
+         # need to be included in the devel domain
+         - "%{libdir}/*.stub"
+
+**Example for strings:**
+
+Suppose ``project.conf`` sets a default ``CFLAGS`` environment variable:
+
+.. code:: yaml
+
+   environment:
+     CFLAGS: "-O2"
+
+In an element, an additional flag can be appended with ``(>)`` (using quotes to
+preserve the leading space):
+
+.. code:: yaml
+
+   environment:
+     CFLAGS:
+       (>): " -Wall"
+
+which results in the following ``CFLAGS`` value being loaded by BuildStream:
+
+.. code:: yaml
+
+   environment:
+     CFLAGS: "-O2 -Wall"
 
 
 .. _format_directives_list_overwrite:
 
 (=) Overwrite
-~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~
 Indicates that the value should be overwritten completely.
 
 This exists mostly for completeness, and we recommend using literals
@@ -321,16 +456,71 @@ The added error protection can be useful when intentionally
 overwriting a value in an element's *public data*, which is mostly
 free form and not validated.
 
+**Example for lists:**
 
-**Example:**
+An element using ``kind: autotools`` has the following default
+``install-commands`` from the plugin:
 
 .. code:: yaml
 
    config:
      install-commands:
-       # This element's `make install` is broken, replace it.
+     - |
+       %{make-install}
+     - |
+       %{delete-libtool-archives}
+
+In the element, the default ``install-commands`` can be completely replaced:
+
+.. code:: yaml
+
+   kind: autotools
+
+   # ...
+
+   config:
+     install-commands:
        (=):
+       # This element's `make install` is broken, replace it.
        - cp src/program %{bindir}
+
+which results in the following ``install-commands`` being loaded by BuildStream:
+
+.. code:: yaml
+
+   kind: autotools
+
+   # ...
+
+   config:
+     install-commands:
+     # This element's `make install` is broken, replace it.
+     - cp src/program %{bindir}
+
+**Example for strings:**
+
+Suppose ``project.conf`` sets a default ``CFLAGS`` environment variable:
+
+.. code:: yaml
+
+   environment:
+     CFLAGS: "-O2"
+
+In an element, the value can be overwritten with ``(=)`` (which triggers an
+error if ``CFLAGS`` is not already defined):
+
+.. code:: yaml
+
+   environment:
+     CFLAGS:
+       (=): "-O0 -g"
+
+which results in the following ``CFLAGS`` value being loaded by BuildStream:
+
+.. code:: yaml
+
+   environment:
+     CFLAGS: "-O0 -g"
 
 
 .. _format_directives_include:
@@ -357,10 +547,29 @@ the previous one.
 
 **Example:**
 
+Suppose the subproject referenced by ``junction.bst`` contains
+``includes/environment.bst`` with the following contents:
+
+.. code:: yaml
+
+   CFLAGS: "-O2"
+   LDFLAGS: "-Wl,--as-needed"
+
+An element can include that file and override individual values:
+
 .. code:: yaml
 
    environment:
      (@): junction.bst:includes/environment.bst
+     CFLAGS: "-O0 -g"
+
+After resolving the include directive, this fragment becomes:
+
+.. code:: yaml
+
+   environment:
+     CFLAGS: "-O0 -g"
+     LDFLAGS: "-Wl,--as-needed"
 
 .. important::
 
